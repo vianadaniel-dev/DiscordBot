@@ -1,0 +1,15 @@
+# Secretos y configuración local
+.env
+.env.local
+.env.*.local
+
+# Dependencias
+node_modules/
+
+# Logs y archivos de ejecución
+bot.log
+*.log
+.bot.pid
+
+# Respaldos locales del servidor
+server-backup.json
