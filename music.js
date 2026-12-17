@@ -427,6 +427,38 @@ function buildQueueEmbed(guildId) {
     .setTimestamp();
 }
 
+function hasActiveMusic(guildId) {
+  const queue = guildQueues.get(guildId);
+  return Boolean(queue && (queue.current || queue.tracks.length > 0));
+}
+
+function getMusicQueue(guildId) {
+  return guildQueues.get(guildId) || null;
+}
+
+function pauseForSpeech(guildId) {
+  const queue = guildQueues.get(guildId);
+  if (!queue) return { hasQueue: false, wasPlaying: false };
+  const status = queue.player.state.status;
+  const wasPlaying =
+    status === AudioPlayerStatus.Playing || status === AudioPlayerStatus.Buffering;
+  if (wasPlaying) {
+    queue.player.pause();
+  }
+  return { hasQueue: true, wasPlaying, connection: queue.connection };
+}
+
+function resumeAfterSpeech(guildId, wasPlaying) {
+  const queue = guildQueues.get(guildId);
+  if (!queue || queue.connection.state.status === VoiceConnectionStatus.Destroyed) {
+    return;
+  }
+  queue.connection.subscribe(queue.player);
+  if (wasPlaying && queue.current) {
+    queue.player.unpause();
+  }
+}
+
 module.exports = {
   enqueueAndPlay,
   pauseMusic,
@@ -435,4 +467,8 @@ module.exports = {
   stopMusic,
   buildNowPlayingEmbed,
   buildQueueEmbed,
+  hasActiveMusic,
+  getMusicQueue,
+  pauseForSpeech,
+  resumeAfterSpeech,
 };

@@ -20,7 +20,14 @@ const {
   stopMusic,
   buildNowPlayingEmbed,
   buildQueueEmbed,
+  hasActiveMusic,
 } = require('./music');
+const {
+  VOICE_CHOICES,
+  speakInVoiceChannel,
+  listenAndCaptureWav,
+  stopVoice,
+} = require('./voice');
 
 const discordToken = process.env.DISCORD_TOKEN;
 const guildId = process.env.DISCORD_GUILD_ID;
@@ -100,6 +107,12 @@ const MUSIC_COMMANDS = new Set([
   'skip',
   'stop',
   'queue',
+]);
+
+const VOICE_COMMANDS = new Set([
+  'hablar',
+  'voz',
+  'escuchar',
 ]);
 
 /**
@@ -241,10 +254,62 @@ const SLASH_COMMANDS = [
     .setDescription('Salta a la siguiente canción de la cola'),
   new SlashCommandBuilder()
     .setName('stop')
-    .setDescription('Detiene la música, limpia la cola y sale del canal de voz'),
+    .setDescription('Detiene la música o la voz y sale del canal de voz'),
   new SlashCommandBuilder()
     .setName('queue')
     .setDescription('Muestra la canción actual y la cola de reproducción'),
+  new SlashCommandBuilder()
+    .setName('hablar')
+    .setDescription('El bot entra a tu canal de voz y dice tu texto (Edge TTS)')
+    .addStringOption((opt) =>
+      opt
+        .setName('texto')
+        .setDescription('Texto que dirá el bot en voz alta')
+        .setMaxLength(600)
+        .setRequired(true)
+    )
+    .addStringOption((opt) =>
+      opt
+        .setName('voz')
+        .setDescription('Voz en español a usar (opcional)')
+        .addChoices(...VOICE_CHOICES)
+        .setRequired(false)
+    ),
+  new SlashCommandBuilder()
+    .setName('voz')
+    .setDescription('Pregúntale a Gemini y te responderá hablando en tu canal de voz')
+    .addStringOption((opt) =>
+      opt
+        .setName('pregunta')
+        .setDescription('Tu pregunta para Gemini')
+        .setMaxLength(1000)
+        .setRequired(true)
+    )
+    .addStringOption((opt) =>
+      opt
+        .setName('voz')
+        .setDescription('Voz en español a usar (opcional)')
+        .addChoices(...VOICE_CHOICES)
+        .setRequired(false)
+    ),
+  new SlashCommandBuilder()
+    .setName('escuchar')
+    .setDescription('Escucha tu micrófono en el canal de voz y Gemini responde hablando')
+    .addIntegerOption((opt) =>
+      opt
+        .setName('segundos')
+        .setDescription('Duración máxima de grabación en segundos (3-25, por defecto 15)')
+        .setMinValue(3)
+        .setMaxValue(25)
+        .setRequired(false)
+    )
+    .addStringOption((opt) =>
+      opt
+        .setName('voz')
+        .setDescription('Voz en español con la que responderá (opcional)')
+        .addChoices(...VOICE_CHOICES)
+        .setRequired(false)
+    ),
   new SlashCommandBuilder()
     .setName('pin')
     .setDescription('Muestra la latencia del internet y del bot'),
@@ -380,6 +445,58 @@ function buildLatencyEmbed({ apiLatency, wsLatency, cloudflareLatency, googleLat
       { name: '⚡ API de Discord', value: `\`${apiLatency} ms\``, inline: true }
     )
     .setTimestamp();
+}
+
+async function askGeminiForVoice(question) {
+  const response = await ai.models.generateContent({
+    model: geminiModel,
+    contents: [
+      'Responde en español (o en el idioma de la pregunta) de forma natural, clara y concisa (máximo 3 o 4 frases), sin formato markdown, sin listas con viñetas ni emojis, ya que tu respuesta será leída en voz alta en un canal de Discord.',
+      `Pregunta: ${question}`,
+    ].join('\n\n'),
+  });
+  return response.text?.trim() || '';
+}
+
+async function askGeminiFromAudio(wavBuffer) {
+  const response = await ai.models.generateContent({
+    model: geminiModel,
+    config: {
+      responseMimeType: 'application/json',
+    },
+    contents: [
+      {
+        inlineData: {
+          mimeType: 'audio/wav',
+          data: wavBuffer.toString('base64'),
+        },
+      },
+      'Escucha el audio del usuario en un canal de voz de Discord. Devuelve ÚNICAMENTE un objeto JSON válido con las claves "transcripcion" (lo que dijo el usuario) y "respuesta" (tu respuesta natural, clara y concisa de máximo 3 o 4 frases en el mismo idioma, sin markdown ni emojis, pensada para ser leída en voz alta). Si no hay voz inteligible en el audio, devuelve {"transcripcion": "", "respuesta": ""}.',
+    ],
+  });
+
+  const raw = (response.text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      transcripcion: String(parsed?.transcripcion || '').trim(),
+      respuesta: String(parsed?.respuesta || '').trim(),
+    };
+  } catch {
+    return {
+      transcripcion: '',
+      respuesta: raw,
+    };
+  }
+}
+
+function stopAllAudio(guildId) {
+  const hadMusic = hasActiveMusic(guildId);
+  const musicMsg = hadMusic ? stopMusic(guildId) : null;
+  const stoppedVoice = stopVoice(guildId);
+  if (musicMsg) return musicMsg;
+  if (stoppedVoice) return '⏹️ Voz detenida y desconectado del canal de voz.';
+  return 'El bot no está reproduciendo música ni hablando en voz.';
 }
 
 async function handleAsk(message, question) {
@@ -675,7 +792,7 @@ async function handleSlashCommand(interaction) {
         return;
       }
       if (command === 'stop') {
-        await interaction.reply(stopMusic(interaction.guildId));
+        await interaction.reply(stopAllAudio(interaction.guildId));
         return;
       }
       if (command === 'queue') {
@@ -690,6 +807,172 @@ async function handleSlashCommand(interaction) {
     } catch (err) {
       console.error(`Error handling /${command}:`, err);
       const errText = `❌ Error de música: ${(err?.message || String(err)).slice(0, 1800)}`;
+      if (interaction.deferred || interaction.replied) {
+        await interaction.editReply(errText).catch(() => {});
+      } else {
+        await interaction.reply({ content: errText, flags: MessageFlags.Ephemeral }).catch(() => {});
+      }
+    }
+    return;
+  }
+
+  if (VOICE_COMMANDS.has(command)) {
+    try {
+      if (command === 'hablar') {
+        const text = interaction.options.getString('texto', true).trim();
+        const voice = interaction.options.getString('voz') || undefined;
+        await interaction.deferReply();
+
+        const result = await speakInVoiceChannel({
+          guild: interaction.guild,
+          member: interaction.member,
+          text,
+          voice,
+        });
+
+        if (result.error) {
+          await interaction.editReply(`⚠️ ${result.error}`);
+          return;
+        }
+
+        const embed = new EmbedBuilder()
+          .setColor(0x5865F2)
+          .setTitle('🔊 Mensaje hablado')
+          .setDescription(result.spokenText.slice(0, 1000))
+          .addFields(
+            { name: 'Canal', value: result.channelName, inline: true },
+            { name: 'Voz', value: result.voiceLabel, inline: true }
+          )
+          .setFooter({ text: `Pedido por ${interaction.user.tag}` })
+          .setTimestamp();
+
+        await interaction.editReply({ embeds: [embed] });
+        return;
+      }
+
+      if (command === 'voz') {
+        const question = interaction.options.getString('pregunta', true).trim();
+        const voice = interaction.options.getString('voz') || undefined;
+
+        if (!interaction.member?.voice?.channel) {
+          await interaction.reply({
+            content: '⚠️ Debes estar conectado a un canal de voz primero.',
+            flags: MessageFlags.Ephemeral,
+          });
+          return;
+        }
+
+        await interaction.deferReply();
+        const answer = await askGeminiForVoice(question);
+        if (!answer) {
+          await interaction.editReply('⚠️ Gemini devolvió una respuesta vacía.');
+          return;
+        }
+
+        const result = await speakInVoiceChannel({
+          guild: interaction.guild,
+          member: interaction.member,
+          text: answer,
+          voice,
+        });
+
+        if (result.error) {
+          await interaction.editReply(`⚠️ ${result.error}\n\n**Respuesta:** ${answer.slice(0, 1500)}`);
+          return;
+        }
+
+        const embed = new EmbedBuilder()
+          .setColor(0x2ECC71)
+          .setTitle('🗣️ Respuesta de Gemini por voz')
+          .addFields(
+            { name: '❓ Pregunta', value: question.slice(0, 1000) },
+            { name: '🔊 Respuesta', value: answer.slice(0, 1000) },
+            { name: 'Canal', value: result.channelName, inline: true },
+            { name: 'Voz', value: result.voiceLabel, inline: true }
+          )
+          .setFooter({ text: `Pedido por ${interaction.user.tag}` })
+          .setTimestamp();
+
+        await interaction.editReply({ embeds: [embed] });
+        return;
+      }
+
+      if (command === 'escuchar') {
+        const maxSeconds = interaction.options.getInteger('segundos') || 15;
+        const voice = interaction.options.getString('voz') || undefined;
+
+        if (!interaction.member?.voice?.channel) {
+          await interaction.reply({
+            content: '⚠️ Debes estar conectado a un canal de voz primero.',
+            flags: MessageFlags.Ephemeral,
+          });
+          return;
+        }
+
+        await interaction.deferReply();
+
+        const capture = await listenAndCaptureWav({
+          guild: interaction.guild,
+          member: interaction.member,
+          maxSeconds,
+          onListeningStart: async (channelName, secs) => {
+            await interaction.editReply(
+              `🎙️ **Escuchando en \`${channelName}\`...** Habla ahora (me detengo automáticamente al hacer silencio o tras ${secs}s).`
+            );
+          },
+        });
+
+        if (capture.error) {
+          await interaction.editReply(`⚠️ ${capture.error}`);
+          return;
+        }
+
+        try {
+          await interaction.editReply(
+            `🧠 Audio capturado (${capture.durationSec}s). Procesando con Gemini...`
+          );
+
+          const { transcripcion, respuesta } = await askGeminiFromAudio(capture.wavBuffer);
+          if (!transcripcion && !respuesta) {
+            await interaction.editReply(
+              '⚠️ No pude entender lo que dijiste en el audio. Inténtalo de nuevo hablando un poco más claro.'
+            );
+            return;
+          }
+
+          const finalReply = respuesta || 'No pude generar una respuesta para ese audio.';
+          const speakResult = await speakInVoiceChannel({
+            guild: interaction.guild,
+            member: interaction.member,
+            text: finalReply,
+            voice,
+          });
+
+          const embed = new EmbedBuilder()
+            .setColor(0x9B59B6)
+            .setTitle('🎙️ Conversación por voz')
+            .addFields(
+              { name: '🎤 Dijiste', value: (transcripcion || '*(sin transcripción)*').slice(0, 1000) },
+              { name: '🔊 Gemini respondió', value: finalReply.slice(0, 1000) },
+              { name: 'Canal', value: capture.channelName, inline: true },
+              {
+                name: 'Voz',
+                value: speakResult.voiceLabel || 'Edge TTS',
+                inline: true,
+              }
+            )
+            .setFooter({ text: `Pedido por ${interaction.user.tag} • Audio: ${capture.durationSec}s` })
+            .setTimestamp();
+
+          await interaction.editReply({ content: '', embeds: [embed] });
+        } finally {
+          capture.restoreMusic();
+        }
+        return;
+      }
+    } catch (err) {
+      console.error(`Error handling /${command}:`, err);
+      const errText = `❌ Error de voz: ${(err?.message || String(err)).slice(0, 1800)}`;
       if (interaction.deferred || interaction.replied) {
         await interaction.editReply(errText).catch(() => {});
       } else {
@@ -916,7 +1199,7 @@ client.on(Events.MessageCreate, async (message) => {
         return;
       }
       if (command === 'stop') {
-        await message.reply(stopMusic(message.guildId));
+        await message.reply(stopAllAudio(message.guildId));
         return;
       }
       if (command === 'queue') {
@@ -932,6 +1215,129 @@ client.on(Events.MessageCreate, async (message) => {
       console.error(`Error handling !${command}:`, err);
       await message
         .reply(`❌ Error de música: ${(err?.message || String(err)).slice(0, 1800)}`)
+        .catch(() => {});
+    }
+    return;
+  }
+
+  if (VOICE_COMMANDS.has(command)) {
+    try {
+      if (command === 'hablar') {
+        if (!args) {
+          await message.reply('Uso: `!hablar <texto>`');
+          return;
+        }
+        const result = await withTyping(message.channel, () =>
+          speakInVoiceChannel({
+            guild: message.guild,
+            member: message.member,
+            text: args.slice(0, 600),
+          })
+        );
+        if (result.error) {
+          await message.reply(`⚠️ ${result.error}`);
+          return;
+        }
+        await message.reply(`🔊 Dicho en **${result.channelName}** (${result.voiceLabel}).`);
+        return;
+      }
+
+      if (command === 'voz') {
+        if (!args) {
+          await message.reply('Uso: `!voz <pregunta>`');
+          return;
+        }
+        if (!message.member?.voice?.channel) {
+          await message.reply('⚠️ Debes estar conectado a un canal de voz primero.');
+          return;
+        }
+        const answer = await withTyping(message.channel, () => askGeminiForVoice(args));
+        if (!answer) {
+          await message.reply('⚠️ Gemini devolvió una respuesta vacía.');
+          return;
+        }
+        const result = await speakInVoiceChannel({
+          guild: message.guild,
+          member: message.member,
+          text: answer,
+        });
+        if (result.error) {
+          await message.reply(`⚠️ ${result.error}\n\n${answer.slice(0, 1500)}`);
+          return;
+        }
+        await sendChunkedReply(message, `🗣️ **(${result.channelName})** ${answer}`);
+        return;
+      }
+
+      if (command === 'escuchar') {
+        if (!message.member?.voice?.channel) {
+          await message.reply('⚠️ Debes estar conectado a un canal de voz primero.');
+          return;
+        }
+        const maxSeconds = Number.parseInt(args, 10) || 15;
+        let statusMsg = null;
+
+        const capture = await listenAndCaptureWav({
+          guild: message.guild,
+          member: message.member,
+          maxSeconds,
+          onListeningStart: async (channelName, secs) => {
+            statusMsg = await message.reply(
+              `🎙️ **Escuchando en \`${channelName}\`...** Habla ahora (me detengo automáticamente al hacer silencio o tras ${secs}s).`
+            );
+          },
+        });
+
+        if (capture.error) {
+          if (statusMsg) await statusMsg.edit(`⚠️ ${capture.error}`).catch(() => {});
+          else await message.reply(`⚠️ ${capture.error}`);
+          return;
+        }
+
+        try {
+          if (statusMsg) {
+            await statusMsg
+              .edit(`🧠 Audio capturado (${capture.durationSec}s). Procesando con Gemini...`)
+              .catch(() => {});
+          }
+          const { transcripcion, respuesta } = await askGeminiFromAudio(capture.wavBuffer);
+          if (!transcripcion && !respuesta) {
+            const msg = '⚠️ No pude entender lo que dijiste en el audio.';
+            if (statusMsg) await statusMsg.edit(msg).catch(() => {});
+            else await message.reply(msg);
+            return;
+          }
+
+          const finalReply = respuesta || 'No pude generar una respuesta para ese audio.';
+          const speakResult = await speakInVoiceChannel({
+            guild: message.guild,
+            member: message.member,
+            text: finalReply,
+          });
+
+          const embed = new EmbedBuilder()
+            .setColor(0x9B59B6)
+            .setTitle('🎙️ Conversación por voz')
+            .addFields(
+              { name: '🎤 Dijiste', value: (transcripcion || '*(sin transcripción)*').slice(0, 1000) },
+              { name: '🔊 Gemini respondió', value: finalReply.slice(0, 1000) },
+              { name: 'Canal', value: capture.channelName, inline: true },
+              { name: 'Voz', value: speakResult.voiceLabel || 'Edge TTS', inline: true }
+            )
+            .setFooter({ text: `Pedido por ${message.author.tag} • Audio: ${capture.durationSec}s` })
+            .setTimestamp();
+
+          if (statusMsg) await statusMsg.edit({ content: '', embeds: [embed] }).catch(() => {});
+          else await message.reply({ embeds: [embed] });
+        } finally {
+          capture.restoreMusic();
+        }
+        return;
+      }
+    } catch (err) {
+      console.error(`Error handling !${command}:`, err);
+      await message
+        .reply(`❌ Error de voz: ${(err?.message || String(err)).slice(0, 1800)}`)
         .catch(() => {});
     }
     return;

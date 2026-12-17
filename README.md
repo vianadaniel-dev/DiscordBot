@@ -1,6 +1,6 @@
 # Discord AI & Music Bot (Open Source)
 
-Bot multifunción open source para Discord construido con **discord.js v14**. Incluye chat con IA (**Google Gemini**), integración opcional con **Antigravity CLI (`agy`)**, reproducción de **música desde YouTube**, comandos de **moderación/administración**, medición de **latencia** y scripts auxiliares para configurar o respaldar cualquier servidor.
+Bot multifunción open source para Discord construido con **discord.js v14**. Incluye chat con IA (**Google Gemini**), **voz interactiva en canales de voz (Edge TTS + Gemini)**, integración opcional con **Antigravity CLI (`agy`)**, reproducción de **música desde YouTube**, comandos de **moderación/administración**, medición de **latencia** y scripts auxiliares para configurar o respaldar cualquier servidor.
 
 Está diseñado para que cualquier persona pueda clonarlo, configurar su propio archivo `.env` a partir de `.env.example` y conectarlo a **cualquier servidor de Discord** en pocos minutos.
 
@@ -10,6 +10,7 @@ Está diseñado para que cualquier persona pueda clonarlo, configurar su propio 
 
 - **Inteligencia Artificial:** Preguntas rápidas a Gemini (`/ask`, `!ask`) y ejecución opcional de tareas con `agy` (`/agy`, `!agy`), restringibles a los canales y administradores que definas.
 - **Música en canales de voz:** Reproduce canciones o enlaces de YouTube con cola de reproducción, pausa, reanudar, saltar y desconexión automática tras 3 minutos de inactividad (`/play`, `/pause`, `/resume`, `/skip`, `/stop`, `/queue`).
+- **Voz con Edge TTS e IA:** El bot lee mensajes en voz alta (`/hablar`), responde preguntas de Gemini hablando (`/voz`) y escucha tu micrófono bajo demanda para contestarte por voz (`/escuchar`).
 - **Moderación y administración:** Anuncios en embed, borrado masivo de mensajes, timeouts y bloqueo/desbloqueo de canales, restringido por IDs de usuario.
 - **Diagnóstico de red:** Mide latencia hacia Cloudflare, Google, WebSocket y API de Discord (`/pin`, `!ping`).
 - **100% configurable por `.env`:** Funciona tanto en un servidor específico como en múltiples servidores a la vez sin tocar el código.
@@ -66,6 +67,7 @@ BOT_CHANNEL_IDS=bot-chat
 
 # === OPCIONALES ===
 # GEMINI_MODEL=gemini-3.5-flash-lite
+# TTS_VOICE=es-CO-SalomeNeural
 # YTDLP_BIN=yt-dlp
 # AGY_BIN=agy
 # AGY_TIMEOUT_MS=120000
@@ -80,11 +82,12 @@ BOT_CHANNEL_IDS=bot-chat
 | Variable | Obligatoria | Por defecto | Descripción |
 | :--- | :---: | :--- | :--- |
 | `DISCORD_TOKEN` | Sí | — | Token secreto de tu bot de Discord. |
-| `GEMINI_API_KEY` *(o `GOOGLE_API_KEY`)* | Sí | — | API Key de Google Gemini para `/ask` y `!ask`. |
+| `GEMINI_API_KEY` *(o `GOOGLE_API_KEY`)* | Sí | — | API Key de Google Gemini para `/ask`, `!ask`, `/voz` y `/escuchar`. |
 | `ALLOWED_USER_IDS` *(o `ALLOWED_USER_ID`)* | Sí | — | Uno o más IDs de usuario de Discord separados por comas con permiso para usar comandos de administración y `/agy`. |
 | `DISCORD_GUILD_ID` | No* | *(vacío = global)* | ID del servidor donde operará el bot. **Si se define**, el bot solo responde en ese servidor y registra los slash commands al instante. **Si se omite**, funciona en cualquier servidor donde esté invitado (registro global). *Requerida para los scripts auxiliares.* |
 | `BOT_CHANNEL_IDS` *(o `BOT_CHANNEL_ID`)* | No | `bot-chat` | Lista separada por comas de **IDs o nombres de canal** donde se permiten `/ask`, `!ask`, `/agy` y `!agy`. |
-| `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Modelo de Gemini utilizado en `/ask`. |
+| `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Modelo de Gemini utilizado en `/ask`, `/voz` y `/escuchar`. |
+| `TTS_VOICE` | No | `es-CO-SalomeNeural` | Voz neural por defecto de Edge TTS para `/hablar`, `/voz` y `/escuchar`. |
 | `YTDLP_BIN` | No | `yt-dlp` | Ruta o nombre del ejecutable `yt-dlp` para música. |
 | `AGY_BIN` | No | `agy` | Ruta o nombre del ejecutable `agy` para `/agy`. |
 | `AGY_TIMEOUT_MS` | No | `120000` | Tiempo máximo de espera en milisegundos para `/agy`. |
@@ -108,7 +111,7 @@ BOT_CHANNEL_IDS=bot-chat
    - ✅ `applications.commands`
 3. En **Bot Permissions**, selecciona los permisos según las funciones que quieras usar:
    - **Básicos:** `View Channels`, `Send Messages`, `Embed Links`, `Read Message History`
-   - **Música:** `Connect`, `Speak`
+   - **Música y Voz:** `Connect`, `Speak`
    - **Moderación:** `Manage Messages`, `Moderate Members`, `Manage Channels`
    - *(O `Administrator` si también ejecutarás los scripts de setup/AutoMod).*
 4. Abre la URL generada, selecciona tu servidor y autoriza el bot.
@@ -180,8 +183,15 @@ El bot soporta **Slash Commands (`/`)** y **comandos con prefijo (`!`)**.
 | `/pause` | `!pause` | Pausa la reproducción actual. |
 | `/resume` | `!resume` | Reanuda la música pausada. |
 | `/skip` | `!skip` | Salta a la siguiente canción de la cola. |
-| `/stop` | `!stop` | Detiene la música, limpia la cola y desconecta el bot. |
+| `/stop` | `!stop` | Detiene la música o la voz, limpia la cola y desconecta el bot. |
 | `/queue` | `!queue` | Muestra la canción actual y la cola. |
+
+### Voz (Edge TTS + Gemini) *(requiere estar en un canal de voz)*
+| Slash | Prefijo | Descripción |
+| :--- | :--- | :--- |
+| `/hablar <texto> [voz]` | `!hablar <texto>` | El bot entra a tu canal de voz y dice tu texto con Edge TTS. |
+| `/voz <pregunta> [voz]` | `!voz <pregunta>` | Consulta a Gemini y reproduce la respuesta hablando en tu canal de voz. |
+| `/escuchar [segundos] [voz]` | `!escuchar [segundos]` | Escucha tu micrófono un turno (se detiene al hacer silencio), lo envía a Gemini y responde hablando. |
 
 ### Red y estado
 | Slash | Prefijo | Descripción |
@@ -198,6 +208,67 @@ El bot soporta **Slash Commands (`/`)** y **comandos con prefijo (`!`)**.
 | `/untimeout` | `!untimeout <@usuario> [razón]` | Retira el silencio temporal de un miembro. |
 | `/lock` | `!lock` | Bloquea el envío de mensajes a `@everyone` en el canal actual. |
 | `/unlock` | `!unlock` | Desbloquea el canal actual para `@everyone`. |
+
+---
+
+## Guía de funciones de voz (Edge TTS + Gemini)
+
+El módulo [voice.js](voice.js) añade interacción por voz en canales de Discord con **consumo mínimo de recursos** (sin modelos locales de IA ni escucha permanente).
+
+### Cómo funcionan los comandos
+
+1. **`/hablar <texto> [voz]`** *(o `!hablar <texto>`)*
+   - El bot entra a tu canal de voz y lee el mensaje usando **Edge TTS** (hasta 600 caracteres por comando).
+   - Limpia automáticamente enlaces, menciones, emojis personalizados y formato markdown antes de pronunciar el texto.
+   - Si varias personas usan `/hablar` seguidas, los mensajes se encolan y se reproducen en orden sin pisarse.
+
+2. **`/voz <pregunta> [voz]`** *(o `!voz <pregunta>`)*
+   - Envía tu pregunta a **Gemini** con formato conversacional breve y natural.
+   - Reproduce la respuesta en tu canal de voz con **Edge TTS** y deja el resumen en un embed en el canal de texto.
+
+3. **`/escuchar [segundos] [voz]`** *(o `!escuchar [segundos]`)*
+   - El bot entra a tu canal de voz, se quita el ensordecimiento (`selfDeaf: false`) únicamente mientras graba y te avisa cuando está listo para escucharte.
+   - Graba tu micrófono y **se detiene automáticamente** tras **1.5 segundos de silencio** o al cumplir el máximo configurado (`3–25` segundos; por defecto `15`s). Si no detecta voz en `10` segundos, cancela sin consumir cuota.
+   - Al terminar la grabación, vuelve inmediatamente a `selfDeaf: true` para no recibir ni procesar audio en segundo plano.
+   - Convierte tu voz en memoria a WAV mono 16 kHz, la envía a **Gemini** para transcribir y responder, reproduce la respuesta con **Edge TTS** y publica tanto la transcripción como la respuesta en un embed.
+
+### Voces disponibles en español (`TTS_VOICE`)
+
+Puedes elegir la voz en cada comando slash con la opción `voz`, o cambiar la voz por defecto definiendo `TTS_VOICE` en tu `.env`:
+
+| Voz | País / Género | Valor para `TTS_VOICE` |
+| :--- | :--- | :--- |
+| Salomé *(por defecto)* | Colombia — Mujer | `es-CO-SalomeNeural` |
+| Gonzalo | Colombia — Hombre | `es-CO-GonzaloNeural` |
+| Dalia | México — Mujer | `es-MX-DaliaNeural` |
+| Jorge | México — Hombre | `es-MX-JorgeNeural` |
+| Álvaro | España — Hombre | `es-ES-AlvaroNeural` |
+| Elvira | España — Mujer | `es-ES-ElviraNeural` |
+| Elena | Argentina — Mujer | `es-AR-ElenaNeural` |
+| Tomás | Argentina — Hombre | `es-AR-TomasNeural` |
+
+> También puedes configurar en `TTS_VOICE` cualquier otra voz neural soportada por Microsoft Edge TTS (por ejemplo `es-PE-CamilaNeural`, `es-CL-CatalinaNeural`, `en-US-JennyNeural`).
+
+### Convivencia con música y ahorro de recursos
+
+- **Pausa inteligente de música:** Si hay una canción sonando con `/play`, los comandos `/hablar`, `/voz` y `/escuchar` pausan la música automáticamente mientras el bot habla o escucha y la reanudan al terminar.
+- **Detención inmediata:** Usa `/stop` (o `!stop`) en cualquier momento para cortar el audio/escucha actual y desconectar el bot del canal de voz.
+- **Desconexión por inactividad:** Si no hay música ni mensajes de voz activos durante **3 minutos**, el bot abandona automáticamente el canal de voz.
+- **Solución de problemas rápida:**
+  - Verifica que estás conectado a un canal de voz antes de usar `/hablar`, `/voz` o `/escuchar`.
+  - Confirma que el bot tiene permisos `Connect` y `Speak` en ese canal.
+  - En `/escuchar`, asegúrate de tener el micrófono sin silenciar en Discord y hablar después del aviso `🎙️ Escuchando...`.
+
+---
+
+## Estructura del proyecto
+
+| Archivo | Función |
+| :--- | :--- |
+| `bot.js` | Punto de entrada del bot, registro de slash commands y manejo de eventos/comandos (`/` y `!`). |
+| `voice.js` | Síntesis de voz con Edge TTS (`msedge-tts`), captura de audio de usuario (`OpusScript`) y manejo de sesiones de voz. |
+| `music.js` | Reproducción de música de YouTube (`yt-dlp` + `ffmpeg-static`) y cola por servidor. |
+| `start.sh` | Script para iniciar, detener, reiniciar y ver logs del bot en segundo plano (Linux/macOS). |
 
 ---
 
