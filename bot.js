@@ -24,10 +24,21 @@ const {
 } = require('./music');
 const {
   VOICE_CHOICES,
+  DEFAULT_TTS_VOICE,
+  getVoiceLabel,
   speakInVoiceChannel,
   listenAndCaptureWav,
   stopVoice,
 } = require('./voice');
+const {
+  MEMORY_SCOPE,
+  MEMORY_MAX_MESSAGES,
+  MEMORY_TTL_HOURS,
+  getHistoryContents,
+  appendExchange,
+  clearHistory,
+  getMemoryStats,
+} = require('./memory');
 
 const discordToken = process.env.DISCORD_TOKEN;
 const guildId = process.env.DISCORD_GUILD_ID;
@@ -35,6 +46,7 @@ const allowedUserRaw = process.env.ALLOWED_USER_IDS || process.env.ALLOWED_USER_
 const botChannelsRaw = process.env.BOT_CHANNEL_IDS || process.env.BOT_CHANNEL_ID || 'bot-chat';
 const geminiApiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
 const geminiModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+const botPersona = process.env.BOT_PERSONA?.trim() || '';
 const agyBin = process.env.AGY_BIN || 'agy';
 const agyTimeoutMs = Number(process.env.AGY_TIMEOUT_MS) || 120_000;
 
@@ -98,6 +110,7 @@ const ADMIN_COMMANDS = new Set([
   'lock',
   'unlock',
   'announce',
+  'setbio',
 ]);
 
 const MUSIC_COMMANDS = new Set([
@@ -156,10 +169,16 @@ async function sendChunkedInteractionReply(interaction, text) {
 const SLASH_COMMANDS = [
   new SlashCommandBuilder()
     .setName('ask')
-    .setDescription('Pregúntale algo rápido a Gemini')
+    .setDescription('Pregúntale algo a Gemini (con memoria de conversación)')
     .addStringOption((opt) =>
       opt.setName('pregunta').setDescription('Tu pregunta para Gemini').setRequired(true)
     ),
+  new SlashCommandBuilder()
+    .setName('olvidar')
+    .setDescription('Borra tu historial de conversación recordado por la IA'),
+  new SlashCommandBuilder()
+    .setName('memoria')
+    .setDescription('Muestra el estado de tu historial de conversación con la IA'),
   new SlashCommandBuilder()
     .setName('agy')
     .setDescription('Asigna una tarea a Antigravity CLI (solo admins)')
@@ -234,6 +253,16 @@ const SLASH_COMMANDS = [
   new SlashCommandBuilder()
     .setName('admin')
     .setDescription('Muestra la lista de comandos de administración'),
+  new SlashCommandBuilder()
+    .setName('setbio')
+    .setDescription('Actualiza la descripción (bio) del bot en Discord (solo admins)')
+    .addStringOption((opt) =>
+      opt
+        .setName('descripcion')
+        .setDescription('Nueva bio del bot (máx. 400 caracteres; usa \\n para saltos de línea)')
+        .setMaxLength(400)
+        .setRequired(true)
+    ),
   new SlashCommandBuilder()
     .setName('play')
     .setDescription('Reproduce música de YouTube en tu canal de voz')
@@ -447,47 +476,202 @@ function buildLatencyEmbed({ apiLatency, wsLatency, cloudflareLatency, googleLat
     .setTimestamp();
 }
 
-async function askGeminiForVoice(question) {
-  const response = await ai.models.generateContent({
-    model: geminiModel,
-    contents: [
-      'Responde en español (o en el idioma de la pregunta) de forma natural, clara y concisa (máximo 3 o 4 frases), sin formato markdown, sin listas con viñetas ni emojis, ya que tu respuesta será leída en voz alta en un canal de Discord.',
-      `Pregunta: ${question}`,
-    ].join('\n\n'),
-  });
-  return response.text?.trim() || '';
+function buildSystemInstruction({ mode = 'text', userName = '' } = {}) {
+  const botName = client.user?.username || 'el bot';
+  const defaultVoiceLabel = getVoiceLabel(DEFAULT_TTS_VOICE);
+  const availableVoices = VOICE_CHOICES.map((v) => v.name).join(', ');
+  const ttlInfo =
+    MEMORY_TTL_HOURS > 0
+      ? `con caducidad de ${MEMORY_TTL_HOURS} horas de inactividad`
+      : 'sin caducidad';
+  const memoryInfo =
+    MEMORY_MAX_MESSAGES > 0
+      ? `Recuerdas de forma persistente (guardado en disco, incluso tras reinicios) los últimos ${Math.floor(MEMORY_MAX_MESSAGES / 2)} intercambios (${MEMORY_MAX_MESSAGES} mensajes) por ${MEMORY_SCOPE === 'channel' ? 'canal' : 'usuario'}, ${ttlInfo}, compartidos entre texto (/ask, !ask) y voz (/voz, !voz, /escuchar, !escuchar). El usuario puede consultar su estado con /memoria (!memoria) o borrar el historial con /olvidar (!olvidar o !reset).`
+      : 'La memoria de conversaciones está actualmente desactivada por configuración.';
+
+  const lines = [
+    `Eres ${botName}, un bot multifunción de Discord conectado a este servidor y potenciado con Google Gemini.`,
+    botPersona ? `Personalidad adicional configurada: ${botPersona}` : null,
+    userName ? `Usuario actual con el que hablas: ${userName}.` : null,
+    'IMPORTANTE: Estas son TODAS tus funcionalidades REALES implementadas actualmente (NUNCA digas que eres solo una IA de texto ni que no tienes voz, música, memoria o moderación, y NO inventes comandos ni cambies sus nombres):',
+    'Todos tus comandos funcionan tanto en formato Slash (/) como con prefijo (!).',
+    `1. Chat con IA y memoria conversacional persistente: /ask y !ask (disponibles en los canales configurados del bot). ${memoryInfo}`,
+    `2. Voz interactiva en canales de voz (Edge TTS + Gemini): /hablar (!hablar) para leer texto en voz alta en tu canal de voz; /voz (!voz) para responder preguntas con Gemini hablando con tu propia voz; /escuchar (!escuchar) para escuchar el micrófono del usuario (de 3 a 25 segundos, con detección automática de silencio), entender lo que dice con Gemini y responderle hablando. Cuentas con ${VOICE_CHOICES.length} voces neuronales en español (${availableVoices}; voz por defecto: ${defaultVoiceLabel}). Si hay música sonando, la pausas automáticamente al hablar o escuchar y la reanudas al terminar.`,
+    '3. Música de YouTube en canales de voz: /play (!play) busca canciones o reproduce enlaces de YouTube con cola de reproducción; /pause (!pause), /resume (!resume), /skip (!skip), /queue (!queue) y /stop (!stop, que detiene tanto la música como la voz y desconecta del canal). También te desconectas automáticamente tras 3 minutos de inactividad.',
+    '4. Diagnóstico de red y latencia: /pin (el comando slash se llama exactamente /pin, NO /ping; con prefijo acepta !pin y !ping). Mide la latencia hacia Cloudflare (1.1.1.1), Google (8.8.8.8), Discord WebSocket y la API de Discord.',
+    '5. Integración con Antigravity CLI (solo administradores autorizados): /agy y !agy (en canales permitidos del bot) para enviar tareas o instrucciones directamente a Antigravity CLI (`agy`).',
+    '6. Moderación y administración del servidor (solo administradores autorizados): /announce (!announce) para publicar anuncios en embed (con canal y título opcionales); /purge (!purge o !clear) para borrar masivamente de 1 a 100 mensajes; /timeout (!timeout) y /untimeout (!untimeout) para silenciar o quitar silencio temporal; /lock (!lock) y /unlock (!unlock) para bloquear o desbloquear un canal para @everyone; /setbio (!setbio) para actualizar directamente tu propia bio ("Sobre mí") del bot en Discord (máx. 400 caracteres); y /admin (!admin) para ver la ayuda de administración.',
+    'Reglas de comportamiento:',
+    '- Responde en el idioma del usuario (por defecto español), de forma natural, clara, amable y útil.',
+    '- Cuando el usuario te pregunte qué haces, cuáles son tus funciones, qué puedes hacer o qué se te ha implementado, responde con un resumen completo y bien organizado que incluya TODAS las 6 categorías anteriores y sus comandos exactos (recordando que /pin es el slash command correcto y aclarando los permisos de administrador cuando aplique).',
+    '- Si el usuario te pide ejecutar una acción de música, voz, latencia o administración desde una pregunta de IA (por ejemplo "pon una canción" o "entra al canal de voz"), recuérdale amablemente que sí tienes esa función e indícale el comando exacto que debe usar.',
+  ].filter(Boolean);
+
+  if (mode === 'voice') {
+    lines.push(
+      'Formato obligatorio para esta respuesta de voz: responde de forma natural, conversacional y concisa (máximo 3 o 4 frases), sin formato markdown, sin listas con viñetas ni emojis, ya que tu respuesta será leída en voz alta en un canal de Discord. Si preguntan qué haces, resume todas tus áreas (IA con memoria, voz y micrófono, música de YouTube, latencia, Antigravity CLI y moderación) de forma fluida.'
+    );
+  } else if (mode === 'audio') {
+    lines.push(
+      'Formato obligatorio para esta entrada de audio: escucha el audio del usuario en un canal de voz de Discord teniendo en cuenta el historial de conversación. Devuelve ÚNICAMENTE un objeto JSON válido con las claves "transcripcion" (lo que dijo el usuario) y "respuesta" (tu respuesta natural, clara y concisa de máximo 3 o 4 frases en el mismo idioma, sin markdown ni emojis, pensada para ser leída en voz alta). Si no hay voz inteligible en el audio, devuelve {"transcripcion": "", "respuesta": ""}.'
+    );
+  }
+
+  return lines.join('\n');
 }
 
-async function askGeminiFromAudio(wavBuffer) {
+function getMemoryContextFromMessage(message) {
+  return {
+    guildId: message.guildId,
+    channelId: message.channelId,
+    userId: message.author.id,
+    userName: message.member?.displayName || message.author.username,
+  };
+}
+
+function getMemoryContextFromInteraction(interaction) {
+  return {
+    guildId: interaction.guildId,
+    channelId: interaction.channelId,
+    userId: interaction.user.id,
+    userName: interaction.member?.displayName || interaction.user.username,
+  };
+}
+
+function formatMemoryStatusText(stats) {
+  if (!stats.enabled) {
+    return '🧠 La memoria conversacional está desactivada (`MEMORY_MAX_MESSAGES=0`).';
+  }
+  const scopeLabel = stats.scope === 'channel' ? 'por canal' : 'por usuario';
+  const maxTurns = Math.floor(stats.maxMessages / 2);
+  const ttlText = stats.ttlHours > 0 ? `${stats.ttlHours} h de inactividad` : 'sin caducidad';
+  return [
+    '🧠 **Estado de la memoria conversacional**',
+    `• **Alcance:** ${scopeLabel} (compartida entre \`/ask\`, \`/voz\` y \`/escuchar\`)`,
+    `• **Recordando:** \`${stats.turnCount}\` turno(s) (\`${stats.messageCount}/${stats.maxMessages}\` mensajes)`,
+    `• **Capacidad máxima:** ${maxTurns} intercambios • **Caducidad:** ${ttlText}`,
+    '• Usa `/olvidar` (o `!olvidar`) para reiniciar tu historial.',
+  ].join('\n');
+}
+
+async function askGeminiText(question, memoryContext) {
+  const history = getHistoryContents(memoryContext);
+  const response = await ai.models.generateContent({
+    model: geminiModel,
+    config: {
+      systemInstruction: buildSystemInstruction({
+        mode: 'text',
+        userName: memoryContext?.userName,
+      }),
+    },
+    contents: [...history, { role: 'user', parts: [{ text: question }] }],
+  });
+  const answer = response.text?.trim() || '';
+  if (answer) {
+    await appendExchange(memoryContext, {
+      userText: question,
+      modelText: answer,
+      source: 'ask',
+    });
+  }
+  return answer;
+}
+
+async function askGeminiForVoice(question, memoryContext) {
+  const history = getHistoryContents(memoryContext);
+  const response = await ai.models.generateContent({
+    model: geminiModel,
+    config: {
+      systemInstruction: buildSystemInstruction({
+        mode: 'voice',
+        userName: memoryContext?.userName,
+      }),
+    },
+    contents: [...history, { role: 'user', parts: [{ text: question }] }],
+  });
+  const answer = response.text?.trim() || '';
+  if (answer) {
+    await appendExchange(memoryContext, {
+      userText: question,
+      modelText: answer,
+      source: 'voz',
+    });
+  }
+  return answer;
+}
+
+async function askGeminiFromAudio(wavBuffer, memoryContext) {
+  const history = getHistoryContents(memoryContext);
   const response = await ai.models.generateContent({
     model: geminiModel,
     config: {
       responseMimeType: 'application/json',
+      systemInstruction: buildSystemInstruction({
+        mode: 'audio',
+        userName: memoryContext?.userName,
+      }),
     },
     contents: [
+      ...history,
       {
-        inlineData: {
-          mimeType: 'audio/wav',
-          data: wavBuffer.toString('base64'),
-        },
+        role: 'user',
+        parts: [
+          {
+            inlineData: {
+              mimeType: 'audio/wav',
+              data: wavBuffer.toString('base64'),
+            },
+          },
+          {
+            text: 'Escucha el audio del usuario y responde únicamente con el JSON solicitado.',
+          },
+        ],
       },
-      'Escucha el audio del usuario en un canal de voz de Discord. Devuelve ÚNICAMENTE un objeto JSON válido con las claves "transcripcion" (lo que dijo el usuario) y "respuesta" (tu respuesta natural, clara y concisa de máximo 3 o 4 frases en el mismo idioma, sin markdown ni emojis, pensada para ser leída en voz alta). Si no hay voz inteligible en el audio, devuelve {"transcripcion": "", "respuesta": ""}.',
     ],
   });
 
   const raw = (response.text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  let result;
   try {
     const parsed = JSON.parse(raw);
-    return {
+    result = {
       transcripcion: String(parsed?.transcripcion || '').trim(),
       respuesta: String(parsed?.respuesta || '').trim(),
     };
   } catch {
-    return {
+    result = {
       transcripcion: '',
       respuesta: raw,
     };
   }
+
+  if (result.respuesta) {
+    await appendExchange(memoryContext, {
+      userText: result.transcripcion || '[Mensaje de voz]',
+      modelText: result.respuesta,
+      source: 'escuchar',
+    });
+  }
+
+  return result;
+}
+
+async function updateBotBio(rawDescription) {
+  const description = rawDescription.replace(/\\n/g, '\n').trim();
+  if (!description) {
+    return { error: 'La descripción no puede estar vacía.' };
+  }
+  if (description.length > 400) {
+    return {
+      error: `La descripción excede el límite de Discord (${description.length}/400 caracteres).`,
+    };
+  }
+  if (!client.application) {
+    return { error: 'No se pudo obtener la aplicación del bot.' };
+  }
+  await client.application.fetch();
+  await client.application.edit({ description });
+  return { description };
 }
 
 function stopAllAudio(guildId) {
@@ -506,13 +690,8 @@ async function handleAsk(message, question) {
   }
 
   try {
-    const answer = await withTyping(message.channel, async () => {
-      const response = await ai.models.generateContent({
-        model: geminiModel,
-        contents: question,
-      });
-      return response.text?.trim() || '';
-    });
+    const memoryContext = getMemoryContextFromMessage(message);
+    const answer = await withTyping(message.channel, () => askGeminiText(question, memoryContext));
 
     await sendChunkedReply(message, answer || 'Gemini returned an empty response.');
   } catch (err) {
@@ -550,6 +729,7 @@ function adminHelpText() {
     '• `!untimeout <@user|userId> [reason]` — Remove a member timeout',
     '• `!lock` / `!unlock` — Deny or reset `SendMessages` for `@everyone` in this channel',
     '• `!announce [#channel] <message>` — Post an announcement embed',
+    '• `!setbio <description>` — Update the bot\'s Discord About Me bio (max 400 chars)',
   ].join('\n');
 }
 
@@ -658,6 +838,22 @@ async function handleAdmin(message, command, rawArgs) {
     if (targetChannel.id !== message.channel.id) {
       await message.reply(`Announcement posted in <#${targetChannel.id}>.`);
     }
+    return;
+  }
+
+  if (command === 'setbio') {
+    if (!rawArgs) {
+      await message.reply('Uso: `!setbio <nueva descripción del bot (máx. 400 caracteres)>`');
+      return;
+    }
+    const result = await updateBotBio(rawArgs);
+    if (result.error) {
+      await message.reply(`⚠️ ${result.error}`);
+      return;
+    }
+    await message.reply(
+      `✅ Bio del bot actualizada (${result.description.length}/400 caracteres):\n>>> ${result.description}`
+    );
   }
 }
 
@@ -708,19 +904,40 @@ async function handleSlashCommand(interaction) {
     }
 
     const question = interaction.options.getString('pregunta', true).trim();
+    const memoryContext = getMemoryContextFromInteraction(interaction);
     await interaction.deferReply();
     try {
-      const response = await ai.models.generateContent({
-        model: geminiModel,
-        contents: question,
-      });
-      const answer = response.text?.trim() || 'Gemini returned an empty response.';
+      const answer = (await askGeminiText(question, memoryContext)) || 'Gemini returned an empty response.';
       await sendChunkedInteractionReply(interaction, answer);
     } catch (err) {
       console.error('Error handling /ask command:', err);
       const errorMessage = (err?.message || String(err)).slice(0, 1800);
       await interaction.editReply(`Error calling Gemini: ${errorMessage}`).catch(() => {});
     }
+    return;
+  }
+
+  if (command === 'olvidar') {
+    const memoryContext = getMemoryContextFromInteraction(interaction);
+    const deleted = await clearHistory(memoryContext);
+    const scopeLabel = MEMORY_SCOPE === 'channel' ? 'de este canal' : 'tuyo';
+    await interaction.reply({
+      content:
+        deleted > 0
+          ? `🧹 Listo, borré \`${deleted}\` mensaje(s) del historial ${scopeLabel}. Empezamos desde cero.`
+          : `🧹 No había historial guardado ${scopeLabel}.`,
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  if (command === 'memoria') {
+    const memoryContext = getMemoryContextFromInteraction(interaction);
+    const stats = getMemoryStats(memoryContext);
+    await interaction.reply({
+      content: formatMemoryStatusText(stats),
+      flags: MessageFlags.Ephemeral,
+    });
     return;
   }
 
@@ -863,7 +1080,8 @@ async function handleSlashCommand(interaction) {
         }
 
         await interaction.deferReply();
-        const answer = await askGeminiForVoice(question);
+        const memoryContext = getMemoryContextFromInteraction(interaction);
+        const answer = await askGeminiForVoice(question, memoryContext);
         if (!answer) {
           await interaction.editReply('⚠️ Gemini devolvió una respuesta vacía.');
           return;
@@ -932,7 +1150,11 @@ async function handleSlashCommand(interaction) {
             `🧠 Audio capturado (${capture.durationSec}s). Procesando con Gemini...`
           );
 
-          const { transcripcion, respuesta } = await askGeminiFromAudio(capture.wavBuffer);
+          const memoryContext = getMemoryContextFromInteraction(interaction);
+          const { transcripcion, respuesta } = await askGeminiFromAudio(
+            capture.wavBuffer,
+            memoryContext
+          );
           if (!transcripcion && !respuesta) {
             await interaction.editReply(
               '⚠️ No pude entender lo que dijiste en el audio. Inténtalo de nuevo hablando un poco más claro.'
@@ -1065,6 +1287,20 @@ async function handleSlashCommand(interaction) {
 
         await targetChannel.send({ embeds: [embed] });
         await interaction.editReply(`Announcement posted in <#${targetChannel.id}>.`);
+        return;
+      }
+
+      if (command === 'setbio') {
+        const rawDescription = interaction.options.getString('descripcion', true);
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const result = await updateBotBio(rawDescription);
+        if (result.error) {
+          await interaction.editReply(`⚠️ ${result.error}`);
+          return;
+        }
+        await interaction.editReply(
+          `✅ Bio del bot actualizada (${result.description.length}/400 caracteres):\n>>> ${result.description}`
+        );
       }
     } catch (err) {
       console.error(`Error handling /${command}:`, err);
@@ -1091,7 +1327,7 @@ const client = new Client({
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(
-    `Bot logged in as ${readyClient.user.tag} | /ask & !ask (Gemini: ${geminiModel}) & /agy & !agy in [${[...botChannelTargets].join(', ')}] | agy & admin commands restricted to ${allowedUserIds.size} user(s)`
+    `Bot logged in as ${readyClient.user.tag} | /ask & !ask (Gemini: ${geminiModel}, memory: ${MEMORY_SCOPE}/${MEMORY_MAX_MESSAGES}) & /agy & !agy in [${[...botChannelTargets].join(', ')}] | agy & admin commands restricted to ${allowedUserIds.size} user(s)`
   );
   try {
     await registerSlashCommands(readyClient);
@@ -1145,6 +1381,25 @@ client.on(Events.MessageCreate, async (message) => {
   if (command === 'ask') {
     if (!inBotChannel) return;
     await handleAsk(message, args);
+    return;
+  }
+
+  if (command === 'olvidar' || command === 'reset') {
+    const memoryContext = getMemoryContextFromMessage(message);
+    const deleted = await clearHistory(memoryContext);
+    const scopeLabel = MEMORY_SCOPE === 'channel' ? 'de este canal' : 'tuyo';
+    await message.reply(
+      deleted > 0
+        ? `🧹 Listo, borré \`${deleted}\` mensaje(s) del historial ${scopeLabel}. Empezamos desde cero.`
+        : `🧹 No había historial guardado ${scopeLabel}.`
+    );
+    return;
+  }
+
+  if (command === 'memoria') {
+    const memoryContext = getMemoryContextFromMessage(message);
+    const stats = getMemoryStats(memoryContext);
+    await message.reply(formatMemoryStatusText(stats));
     return;
   }
 
@@ -1251,7 +1506,10 @@ client.on(Events.MessageCreate, async (message) => {
           await message.reply('⚠️ Debes estar conectado a un canal de voz primero.');
           return;
         }
-        const answer = await withTyping(message.channel, () => askGeminiForVoice(args));
+        const memoryContext = getMemoryContextFromMessage(message);
+        const answer = await withTyping(message.channel, () =>
+          askGeminiForVoice(args, memoryContext)
+        );
         if (!answer) {
           await message.reply('⚠️ Gemini devolvió una respuesta vacía.');
           return;
@@ -1300,7 +1558,11 @@ client.on(Events.MessageCreate, async (message) => {
               .edit(`🧠 Audio capturado (${capture.durationSec}s). Procesando con Gemini...`)
               .catch(() => {});
           }
-          const { transcripcion, respuesta } = await askGeminiFromAudio(capture.wavBuffer);
+          const memoryContext = getMemoryContextFromMessage(message);
+          const { transcripcion, respuesta } = await askGeminiFromAudio(
+            capture.wavBuffer,
+            memoryContext
+          );
           if (!transcripcion && !respuesta) {
             const msg = '⚠️ No pude entender lo que dijiste en el audio.';
             if (statusMsg) await statusMsg.edit(msg).catch(() => {});

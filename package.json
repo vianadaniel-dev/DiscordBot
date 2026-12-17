@@ -1,7 +1,7 @@
 {
   "name": "discord-ai-music-bot",
   "version": "1.0.0",
-  "description": "Open-source multipurpose Discord bot with Gemini AI, Edge TTS voice, YouTube music, moderation, and server setup utilities",
+  "description": "Open-source multipurpose Discord bot with Gemini AI + persistent conversation memory, Edge TTS voice, YouTube music, moderation, and server setup utilities",
   "main": "bot.js",
   "scripts": {
     "start": "node bot.js",

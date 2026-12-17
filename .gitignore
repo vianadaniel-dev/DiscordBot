@@ -11,8 +11,10 @@ bot.log
 *.log
 .bot.pid
 
-# Respaldos locales del servidor
+# Respaldos locales del servidor y memoria conversacional
 server-backup.json
+memory.json
+memory.json.tmp
 
 # Archivos temporales / otros entornos
 .Rhistory

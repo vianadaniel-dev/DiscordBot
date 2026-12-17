@@ -1,6 +1,6 @@
 # Discord AI & Music Bot (Open Source)
 
-Bot multifunción open source para Discord construido con **discord.js v14**. Incluye chat con IA (**Google Gemini**), **voz interactiva en canales de voz (Edge TTS + Gemini)**, integración opcional con **Antigravity CLI (`agy`)**, reproducción de **música desde YouTube**, comandos de **moderación/administración**, medición de **latencia** y scripts auxiliares para configurar o respaldar cualquier servidor.
+Bot multifunción open source para Discord construido con **discord.js v14**. Incluye chat con IA (**Google Gemini** con **memoria conversacional persistente** y conocimiento de sus propias funciones), **voz interactiva en canales de voz (Edge TTS + Gemini)**, integración opcional con **Antigravity CLI (`agy`)**, reproducción de **música desde YouTube**, comandos de **moderación/administración** (incluida edición directa de la bio del bot), medición de **latencia** y scripts auxiliares para configurar o respaldar cualquier servidor.
 
 Está diseñado para que cualquier persona pueda clonarlo, configurar su propio archivo `.env` a partir de `.env.example` y conectarlo a **cualquier servidor de Discord** en pocos minutos.
 
@@ -8,10 +8,10 @@ Está diseñado para que cualquier persona pueda clonarlo, configurar su propio 
 
 ## Características
 
-- **Inteligencia Artificial:** Preguntas rápidas a Gemini (`/ask`, `!ask`) y ejecución opcional de tareas con `agy` (`/agy`, `!agy`), restringibles a los canales y administradores que definas.
+- **Inteligencia Artificial con memoria:** Preguntas a Gemini (`/ask`, `!ask`) con instrucciones de sistema integradas (conoce todas sus funciones reales de voz, música, memoria y moderación) e **historial conversacional persistente** guardado en disco y compartido entre texto (`/ask`) y voz (`/voz`, `/escuchar`), gestionable con `/memoria` y `/olvidar`. También incluye ejecución opcional de tareas con `agy` (`/agy`, `!agy`).
 - **Música en canales de voz:** Reproduce canciones o enlaces de YouTube con cola de reproducción, pausa, reanudar, saltar y desconexión automática tras 3 minutos de inactividad (`/play`, `/pause`, `/resume`, `/skip`, `/stop`, `/queue`).
-- **Voz con Edge TTS e IA:** El bot lee mensajes en voz alta (`/hablar`), responde preguntas de Gemini hablando (`/voz`) y escucha tu micrófono bajo demanda para contestarte por voz (`/escuchar`).
-- **Moderación y administración:** Anuncios en embed, borrado masivo de mensajes, timeouts y bloqueo/desbloqueo de canales, restringido por IDs de usuario.
+- **Voz con Edge TTS e IA:** El bot lee mensajes en voz alta (`/hablar`), responde preguntas de Gemini hablando (`/voz`) y escucha tu micrófono bajo demanda para contestarte por voz (`/escuchar`), manteniendo el contexto de la conversación.
+- **Moderación y administración:** Anuncios en embed, borrado masivo de mensajes, timeouts, bloqueo/desbloqueo de canales y actualización directa de la bio del bot (`/setbio`), restringido por IDs de usuario.
 - **Diagnóstico de red:** Mide latencia hacia Cloudflare, Google, WebSocket y API de Discord (`/pin`, `!ping`).
 - **100% configurable por `.env`:** Funciona tanto en un servidor específico como en múltiples servidores a la vez sin tocar el código.
 
@@ -67,6 +67,11 @@ BOT_CHANNEL_IDS=bot-chat
 
 # === OPCIONALES ===
 # GEMINI_MODEL=gemini-3.5-flash-lite
+# BOT_PERSONA=Amable, directo y con toque técnico
+# MEMORY_SCOPE=user
+# MEMORY_MAX_MESSAGES=20
+# MEMORY_TTL_HOURS=72
+# MEMORY_FILE=memory.json
 # TTS_VOICE=es-CO-SalomeNeural
 # YTDLP_BIN=yt-dlp
 # AGY_BIN=agy
@@ -87,6 +92,11 @@ BOT_CHANNEL_IDS=bot-chat
 | `DISCORD_GUILD_ID` | No* | *(vacío = global)* | ID del servidor donde operará el bot. **Si se define**, el bot solo responde en ese servidor y registra los slash commands al instante. **Si se omite**, funciona en cualquier servidor donde esté invitado (registro global). *Requerida para los scripts auxiliares.* |
 | `BOT_CHANNEL_IDS` *(o `BOT_CHANNEL_ID`)* | No | `bot-chat` | Lista separada por comas de **IDs o nombres de canal** donde se permiten `/ask`, `!ask`, `/agy` y `!agy`. |
 | `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Modelo de Gemini utilizado en `/ask`, `/voz` y `/escuchar`. |
+| `BOT_PERSONA` | No | *(vacío)* | Personalidad o tono extra que se añade a las instrucciones de sistema de Gemini. |
+| `MEMORY_SCOPE` | No | `user` | Alcance de la memoria conversacional: `user` (por usuario, ideal para continuar charlas entre texto y voz) o `channel` (compartida por canal). |
+| `MEMORY_MAX_MESSAGES` | No | `20` | Cantidad máxima de mensajes recordados por sesión (`20` = 10 intercambios usuario/bot). Pon `0` para desactivar la memoria. |
+| `MEMORY_TTL_HOURS` | No | `72` | Horas de inactividad tras las cuales expira una conversación guardada (`0` = sin caducidad). |
+| `MEMORY_FILE` | No | `memory.json` | Ruta del archivo JSON local donde se persiste el historial conversacional. |
 | `TTS_VOICE` | No | `es-CO-SalomeNeural` | Voz neural por defecto de Edge TTS para `/hablar`, `/voz` y `/escuchar`. |
 | `YTDLP_BIN` | No | `yt-dlp` | Ruta o nombre del ejecutable `yt-dlp` para música. |
 | `AGY_BIN` | No | `agy` | Ruta o nombre del ejecutable `agy` para `/agy`. |
@@ -170,11 +180,13 @@ Presiona `Ctrl + C` para detenerlo.
 
 El bot soporta **Slash Commands (`/`)** y **comandos con prefijo (`!`)**.
 
-### Inteligencia Artificial *(solo en canales de `BOT_CHANNEL_IDS`)*
+### Inteligencia Artificial y Memoria
 | Slash | Prefijo | Acceso | Descripción |
 | :--- | :--- | :--- | :--- |
-| `/ask <pregunta>` | `!ask <pregunta>` | Todos | Consulta rápida a Gemini. |
-| `/agy <tarea>` | `!agy <tarea>` | Solo `ALLOWED_USER_IDS` | Envía una tarea a Antigravity CLI (`agy`). |
+| `/ask <pregunta>` | `!ask <pregunta>` | Todos *(canales `BOT_CHANNEL_IDS`)* | Consulta a Gemini con conocimiento de las funciones del bot y memoria de conversación. |
+| `/memoria` | `!memoria` | Todos | Muestra cuántos mensajes recuerda la IA en tu sesión actual y su configuración. |
+| `/olvidar` | `!olvidar` / `!reset` | Todos | Borra tu historial de conversación guardado para empezar desde cero. |
+| `/agy <tarea>` | `!agy <tarea>` | Solo `ALLOWED_USER_IDS` *(canales `BOT_CHANNEL_IDS`)* | Envía una tarea a Antigravity CLI (`agy`). |
 
 ### Música *(requiere estar en un canal de voz)*
 | Slash | Prefijo | Descripción |
@@ -208,6 +220,7 @@ El bot soporta **Slash Commands (`/`)** y **comandos con prefijo (`!`)**.
 | `/untimeout` | `!untimeout <@usuario> [razón]` | Retira el silencio temporal de un miembro. |
 | `/lock` | `!lock` | Bloquea el envío de mensajes a `@everyone` en el canal actual. |
 | `/unlock` | `!unlock` | Desbloquea el canal actual para `@everyone`. |
+| `/setbio <descripcion>` | `!setbio <descripcion>` | Actualiza la descripción (*Sobre mí / Bio*) del bot en Discord (máx. 400 caracteres; admite `\n`). |
 
 ---
 
@@ -261,11 +274,22 @@ Puedes elegir la voz en cada comando slash con la opción `voz`, o cambiar la vo
 
 ---
 
+## Memoria conversacional y conocimiento del bot
+
+El módulo [memory.js](memory.js) guarda el historial reciente en disco (`memory.json`, ignorado por Git) para que el bot **recuerde conversaciones anteriores incluso tras reiniciarse**:
+
+- **Contexto unificado entre texto y voz:** Por defecto (`MEMORY_SCOPE=user`), puedes iniciar una conversación con `/ask` y continuarla hablando en un canal de voz con `/voz` o `/escuchar`.
+- **Conocimiento de sus propias funciones:** Todas las consultas a Gemini incluyen instrucciones de sistema con la identidad del bot y su lista real de comandos (música, voz, escucha, memoria, latencia y administración), evitando respuestas genéricas de "solo texto".
+- **Control total:** Usa `/memoria` para ver cuántos turnos está recordando y `/olvidar` (o `!olvidar` / `!reset`) para limpiar el historial en cualquier momento.
+
+---
+
 ## Estructura del proyecto
 
 | Archivo | Función |
 | :--- | :--- |
-| `bot.js` | Punto de entrada del bot, registro de slash commands y manejo de eventos/comandos (`/` y `!`). |
+| `bot.js` | Punto de entrada del bot, instrucciones de sistema, registro de slash commands y manejo de eventos/comandos (`/` y `!`). |
+| `memory.js` | Memoria conversacional persistente en JSON (`memory.json`) con límite de mensajes y caducidad configurable. |
 | `voice.js` | Síntesis de voz con Edge TTS (`msedge-tts`), captura de audio de usuario (`OpusScript`) y manejo de sesiones de voz. |
 | `music.js` | Reproducción de música de YouTube (`yt-dlp` + `ffmpeg-static`) y cola por servidor. |
 | `start.sh` | Script para iniciar, detener, reiniciar y ver logs del bot en segundo plano (Linux/macOS). |
@@ -288,4 +312,4 @@ Requieren `DISCORD_TOKEN` y `DISCORD_GUILD_ID` configurados en `.env`. Se ejecut
 
 ## Seguridad
 
-Nunca subas tu `.env` real ni tus respaldos locales al repositorio. Este proyecto incluye `.gitignore` configurado para ignorar automáticamente `.env`, `node_modules/`, `bot.log`, `.bot.pid` y `server-backup.json`.
+Nunca subas tu `.env` real, tu historial `memory.json` ni tus respaldos locales al repositorio. Este proyecto incluye `.gitignore` configurado para ignorar automáticamente `.env`, `node_modules/`, `bot.log`, `.bot.pid`, `memory.json` y `server-backup.json`.
