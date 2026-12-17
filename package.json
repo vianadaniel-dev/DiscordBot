@@ -5,7 +5,12 @@
   "main": "bot.js",
   "scripts": {
     "start": "node bot.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "check": "node -e \"const fs=require('fs'),path=require('path'),cp=require('child_process');const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(path.join(d,e.name)):e.name.endsWith('.js')?[path.join(d,e.name)]:[]);for(const f of ['bot.js',...walk('src'),...walk('scripts')]){cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'})}console.log('Syntax check OK');\"",
+    "setup:channels": "node scripts/setup-channels.js",
+    "setup:automod": "node scripts/setup-automod.js",
+    "send:rules": "node scripts/send-rules.js",
+    "server:list": "node scripts/list-server.js",
+    "backup:export": "node scripts/export-backup.js"
   },
   "keywords": [],
   "author": "",

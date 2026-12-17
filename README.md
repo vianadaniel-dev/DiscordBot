@@ -276,37 +276,63 @@ Puedes elegir la voz en cada comando slash con la opción `voz`, o cambiar la vo
 
 ## Memoria conversacional y conocimiento del bot
 
-El módulo [memory.js](memory.js) guarda el historial reciente en disco (`memory.json`, ignorado por Git) para que el bot **recuerde conversaciones anteriores incluso tras reiniciarse**:
+El módulo [src/services/memory.js](src/services/memory.js) guarda el historial reciente en disco (`memory.json`, ignorado por Git) para que el bot **recuerde conversaciones anteriores incluso tras reiniciarse**:
 
 - **Contexto unificado entre texto y voz:** Por defecto (`MEMORY_SCOPE=user`), puedes iniciar una conversación con `/ask` y continuarla hablando en un canal de voz con `/voz` o `/escuchar`.
-- **Conocimiento de sus propias funciones:** Todas las consultas a Gemini incluyen instrucciones de sistema con la identidad del bot y su lista real de comandos (música, voz, escucha, memoria, latencia y administración), evitando respuestas genéricas de "solo texto".
+- **Conocimiento de sus propias funciones:** Todas las consultas a Gemini ([src/services/gemini.js](src/services/gemini.js)) incluyen instrucciones de sistema con la identidad del bot y su lista real de comandos (IA con memoria, voz, escucha por micrófono, música de YouTube, latencia, Antigravity CLI y administración), evitando respuestas genéricas de "solo texto".
 - **Control total:** Usa `/memoria` para ver cuántos turnos está recordando y `/olvidar` (o `!olvidar` / `!reset`) para limpiar el historial en cualquier momento.
 
 ---
 
-## Estructura del proyecto
+## Arquitectura y estructura del proyecto
 
-| Archivo | Función |
-| :--- | :--- |
-| `bot.js` | Punto de entrada del bot, instrucciones de sistema, registro de slash commands y manejo de eventos/comandos (`/` y `!`). |
-| `memory.js` | Memoria conversacional persistente en JSON (`memory.json`) con límite de mensajes y caducidad configurable. |
-| `voice.js` | Síntesis de voz con Edge TTS (`msedge-tts`), captura de audio de usuario (`OpusScript`) y manejo de sesiones de voz. |
-| `music.js` | Reproducción de música de YouTube (`yt-dlp` + `ffmpeg-static`) y cola por servidor. |
-| `start.sh` | Script para iniciar, detener, reiniciar y ver logs del bot en segundo plano (Linux/macOS). |
+El proyecto sigue una **arquitectura modular por capas** (`config`, `services`, `commands`, `events`, `utils` y `scripts`), manteniendo `bot.js` como punto de entrada compatible con `npm start` y `./start.sh`:
+
+```text
+├── bot.js                        # Punto de entrada raíz (arranca src/index.js)
+├── start.sh                      # Gestión del proceso en segundo plano (start/stop/restart/status/logs)
+├── src/
+│   ├── index.js                  # Bootstrap del cliente Discord y apagado limpio (SIGINT/SIGTERM)
+│   ├── config/
+│   │   └── env.js                # Carga y validación centralizada de variables de entorno y permisos
+│   ├── events/
+│   │   └── registerEvents.js     # Registro de eventos (ClientReady, InteractionCreate, MessageCreate)
+│   ├── commands/
+│   │   ├── definitions.js        # Definición y registro de los 22 Slash Commands
+│   │   ├── router.js             # Enrutador unificado para comandos Slash (/) y prefijo (!)
+│   │   └── handlers/
+│   │       ├── ai.js             # /ask, /memoria, /olvidar (!reset), /agy
+│   │       ├── voice.js          # /hablar, /voz, /escuchar
+│   │       ├── music.js          # /play, /pause, /resume, /skip, /stop, /queue
+│   │       ├── admin.js          # /admin, /purge (!clear), /timeout, /untimeout, /lock, /unlock, /announce, /setbio
+│   │       └── utility.js        # /pin (!pin / !ping)
+│   ├── services/
+│   │   ├── gemini.js             # Cliente Google Gemini, prompt de autoconocimiento y llamadas texto/voz/audio
+│   │   ├── memory.js             # Memoria conversacional persistente en JSON con TTL y escrituras atómicas
+│   │   ├── voice.js              # Síntesis Edge TTS, captura de micrófono (OpusScript) y control de audio
+│   │   ├── music.js              # Reproducción y cola de YouTube (yt-dlp + ffmpeg-static)
+│   │   ├── agy.js                # Ejecución segura de tareas con Antigravity CLI (agy)
+│   │   └── botProfile.js         # Actualización de la bio ("Sobre mí") del bot en Discord
+│   └── utils/
+│       ├── discord.js            # Fragmentación de mensajes, indicador "escribiendo..." y helpers de contexto
+│       └── latency.js            # Medición TCP (Cloudflare/Google) y embed de diagnóstico
+├── scripts/                      # Scripts CLI independientes para administrar el servidor
+└── media/                        # Recursos multimedia del proyecto
+```
 
 ---
 
 ## Scripts auxiliares
 
-Requieren `DISCORD_TOKEN` y `DISCORD_GUILD_ID` configurados en `.env`. Se ejecutan con `node <archivo.js>`:
+Requieren `DISCORD_TOKEN` y `DISCORD_GUILD_ID` configurados en `.env`. Se ejecutan con `node scripts/<archivo.js>` o mediante los scripts de `npm`:
 
-| Archivo | Función |
-| :--- | :--- |
-| `setup-channels.js` | Crea una plantilla base de roles (`Moderator`, `VIP`, `Member`), categorías y canales (personalizable editando `STRUCTURE` en el script). |
-| `setup-automod.js` | Configura reglas de AutoMod (bloqueo de enlaces de invitación y spam de menciones). |
-| `send-rules.js` | Publica un embed genérico de reglas en el canal `#rules` / `#𝑟𝑢𝑙𝑒𝑠`. |
-| `list-server.js` | Lista en consola categorías, canales y roles del servidor. |
-| `export-backup.js` | Exporta la estructura del servidor a `server-backup.json` (ignorado por Git). |
+| Archivo | Comando `npm` | Función |
+| :--- | :--- | :--- |
+| `scripts/setup-channels.js` | `npm run setup:channels` | Crea una plantilla base de roles (`Moderator`, `VIP`, `Member`), categorías y canales (personalizable editando `STRUCTURE`). |
+| `scripts/setup-automod.js` | `npm run setup:automod` | Configura reglas de AutoMod (bloqueo de enlaces de invitación y spam de menciones). |
+| `scripts/send-rules.js` | `npm run send:rules` | Publica un embed genérico de reglas en el canal `#rules` / `#𝑟𝑢𝑙𝑒𝑠`. |
+| `scripts/list-server.js` | `npm run server:list` | Lista en consola categorías, canales y roles del servidor. |
+| `scripts/export-backup.js` | `npm run backup:export` | Exporta la estructura del servidor a `server-backup.json` en la raíz (ignorado por Git). |
 
 ---
 

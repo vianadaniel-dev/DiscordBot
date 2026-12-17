@@ -1,6 +1,6 @@
-require('dotenv').config({ quiet: true });
 const fs = require('node:fs');
 const path = require('node:path');
+require('dotenv').config({ path: path.resolve(__dirname, '..', '.env'), quiet: true });
 const {
   Client,
   GatewayIntentBits,
@@ -157,7 +157,7 @@ client.once(Events.ClientReady, async () => {
       autoModerationRules: serializedAutoModRules,
     };
 
-    const outputPath = path.join(__dirname, 'server-backup.json');
+    const outputPath = path.resolve(__dirname, '..', 'server-backup.json');
     fs.writeFileSync(outputPath, `${JSON.stringify(backup, null, 2)}\n`, 'utf8');
 
     console.log(`[exported] ${outputPath}`);

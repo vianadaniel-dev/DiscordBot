@@ -15,14 +15,16 @@ const {
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 const OpusScript = require('opusscript');
 const ffmpegPath = require('ffmpeg-static');
+const config = require('../config/env');
 const {
   hasActiveMusic,
   pauseForSpeech,
   resumeAfterSpeech,
+  stopMusic,
 } = require('./music');
 
-const DEFAULT_TTS_VOICE = process.env.TTS_VOICE || 'es-CO-SalomeNeural';
-const IDLE_DISCONNECT_MS = 3 * 60 * 1000;
+const DEFAULT_TTS_VOICE = config.audio.defaultTtsVoice;
+const IDLE_DISCONNECT_MS = config.audio.idleDisconnectMs;
 const TTS_FETCH_TIMEOUT_MS = 15_000;
 const TTS_PLAY_TIMEOUT_MS = 90_000;
 const MAX_TTS_TOTAL_CHARS = 900;
@@ -45,7 +47,10 @@ const guildStates = new Map();
 const boundConnections = new WeakSet();
 
 function resolveVoice(requestedVoice) {
-  if (requestedVoice && (VALID_VOICE_SET.has(requestedVoice) || /^[a-z]{2}-[A-Z]{2}-[A-Za-z0-9]+$/.test(requestedVoice))) {
+  if (
+    requestedVoice &&
+    (VALID_VOICE_SET.has(requestedVoice) || /^[a-z]{2}-[A-Z]{2}-[A-Za-z0-9]+$/.test(requestedVoice))
+  ) {
     return requestedVoice;
   }
   return DEFAULT_TTS_VOICE;
@@ -404,18 +409,17 @@ function pcm48kMonoToWav16k(pcmBuffer) {
   const dataByteLength = totalSamples16k * 2;
   const wav = Buffer.allocUnsafe(44 + dataByteLength);
 
-  // RIFF/WAVE header
   wav.write('RIFF', 0);
   wav.writeUInt32LE(36 + dataByteLength, 4);
   wav.write('WAVE', 8);
   wav.write('fmt ', 12);
-  wav.writeUInt32LE(16, 16); // PCM chunk size
-  wav.writeUInt16LE(1, 20); // PCM format
-  wav.writeUInt16LE(1, 22); // Mono
-  wav.writeUInt32LE(16000, 24); // Sample rate
-  wav.writeUInt32LE(16000 * 2, 28); // Byte rate
-  wav.writeUInt16LE(2, 32); // Block align
-  wav.writeUInt16LE(16, 34); // Bits per sample
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16000, 24);
+  wav.writeUInt32LE(16000 * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
   wav.write('data', 36);
   wav.writeUInt32LE(dataByteLength, 40);
 
@@ -464,7 +468,6 @@ async function speakInVoiceChannel({ guild, member, text, voice }) {
     return { error: 'No hay texto válido para pronunciar.' };
   }
 
-  // Synthesize Edge TTS audio before pausing music so interruptions are minimal
   const mp3Buffers = [];
   for (const chunk of chunks) {
     mp3Buffers.push(await synthesizeEdgeTtsMp3(chunk, chosenVoice));
@@ -530,7 +533,6 @@ async function listenAndCaptureWav({
 
   try {
     connection = await ensureVoiceConnection(guild, voiceChannel, { selfDeaf: false });
-    // Send a tiny silent frame so Discord immediately enables UDP receive for this connection
     await sendBriefSilence(connection, state.player);
 
     if (typeof onListeningStart === 'function') {
@@ -620,7 +622,6 @@ async function listenAndCaptureWav({
       opusStream.once('error', (err) => finish(err));
     });
 
-    // Immediately re-deafen so Discord stops streaming incoming voice packets (saves CPU & bandwidth)
     if (connection && connection.state.status !== VoiceConnectionStatus.Destroyed) {
       try {
         joinVoiceChannel({
@@ -718,6 +719,21 @@ function stopVoice(guildId) {
   return didStop;
 }
 
+function stopAllAudio(guildId) {
+  const hadMusic = hasActiveMusic(guildId);
+  const musicMsg = hadMusic ? stopMusic(guildId) : null;
+  const stoppedVoice = stopVoice(guildId);
+  if (musicMsg) return musicMsg;
+  if (stoppedVoice) return '⏹️ Voz detenida y desconectado del canal de voz.';
+  return 'El bot no está reproduciendo música ni hablando en voz.';
+}
+
+function shutdownAllVoice() {
+  for (const guildId of [...guildStates.keys()]) {
+    stopVoice(guildId);
+  }
+}
+
 module.exports = {
   VOICE_CHOICES,
   DEFAULT_TTS_VOICE,
@@ -729,4 +745,6 @@ module.exports = {
   speakInVoiceChannel,
   listenAndCaptureWav,
   stopVoice,
+  stopAllAudio,
+  shutdownAllVoice,
 };

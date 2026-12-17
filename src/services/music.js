@@ -11,9 +11,10 @@ const {
   entersState,
 } = require('@discordjs/voice');
 const ffmpegPath = require('ffmpeg-static');
+const config = require('../config/env');
 
-const YTDLP_BIN = process.env.YTDLP_BIN || 'yt-dlp';
-const IDLE_DISCONNECT_MS = 3 * 60 * 1000;
+const YTDLP_BIN = config.audio.ytdlpBin;
+const IDLE_DISCONNECT_MS = config.audio.idleDisconnectMs;
 const RESOLVE_TIMEOUT_MS = 25_000;
 
 const guildQueues = new Map();
@@ -210,7 +211,7 @@ function createYouTubeResource(queue, track) {
 
 function buildNowPlayingEmbed(track) {
   const embed = new EmbedBuilder()
-    .setColor(0xE74C3C)
+    .setColor(0xe74c3c)
     .setTitle('🎵 Reproduciendo ahora')
     .setDescription(`**[${track.title}](${track.url})**`)
     .addFields(
@@ -421,7 +422,7 @@ function buildQueueEmbed(guildId) {
   }
 
   return new EmbedBuilder()
-    .setColor(0xE74C3C)
+    .setColor(0xe74c3c)
     .setTitle('🎶 Cola de música')
     .setDescription(lines.join('\n'))
     .setTimestamp();
@@ -459,6 +460,12 @@ function resumeAfterSpeech(guildId, wasPlaying) {
   }
 }
 
+function shutdownAllMusic() {
+  for (const guildId of [...guildQueues.keys()]) {
+    destroyQueue(guildId);
+  }
+}
+
 module.exports = {
   enqueueAndPlay,
   pauseMusic,
@@ -471,4 +478,5 @@ module.exports = {
   getMusicQueue,
   pauseForSpeech,
   resumeAfterSpeech,
+  shutdownAllMusic,
 };

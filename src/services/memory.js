@@ -1,27 +1,13 @@
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const config = require('../config/env');
 
-const MEMORY_FILE = path.resolve(
-  process.env.MEMORY_FILE || path.join(__dirname, 'memory.json')
-);
-const MEMORY_SCOPE =
-  (process.env.MEMORY_SCOPE || 'user').trim().toLowerCase() === 'channel'
-    ? 'channel'
-    : 'user';
-const parsedMaxMessages = Number.parseInt(process.env.MEMORY_MAX_MESSAGES ?? '20', 10);
-const MEMORY_MAX_MESSAGES =
-  Number.isFinite(parsedMaxMessages) && parsedMaxMessages >= 0
-    ? parsedMaxMessages === 0
-      ? 0
-      : Math.max(2, parsedMaxMessages - (parsedMaxMessages % 2))
-    : 20;
-
-const parsedTtlHours = Number(process.env.MEMORY_TTL_HOURS ?? '72');
-const MEMORY_TTL_HOURS =
-  Number.isFinite(parsedTtlHours) && parsedTtlHours > 0 ? parsedTtlHours : 0;
-const MEMORY_TTL_MS = MEMORY_TTL_HOURS > 0 ? MEMORY_TTL_HOURS * 60 * 60 * 1000 : 0;
-
+const MEMORY_FILE = config.memory.file;
+const MEMORY_SCOPE = config.memory.scope;
+const MEMORY_MAX_MESSAGES = config.memory.maxMessages;
+const MEMORY_TTL_HOURS = config.memory.ttlHours;
+const MEMORY_TTL_MS = config.memory.ttlMs;
 const MAX_STORED_TEXT_LENGTH = 4000;
 
 let store = loadStoreFromDisk();
@@ -107,10 +93,8 @@ function getHistoryContents(context) {
     const text = sanitizeText(entry?.text);
     if (!role || !text) continue;
 
-    // Gemini expects history to start with a user message
     if (normalized.length === 0 && role !== 'user') continue;
 
-    // Avoid consecutive messages with the same role by merging
     const prev = normalized[normalized.length - 1];
     if (prev && prev.role === role) {
       prev.parts[0].text = `${prev.parts[0].text}\n${text}`.slice(0, MAX_STORED_TEXT_LENGTH);
@@ -119,7 +103,6 @@ function getHistoryContents(context) {
     }
   }
 
-  // Ensure history ends with 'model' so the next appended turn is 'user'
   while (normalized.length > 0 && normalized[normalized.length - 1].role === 'user') {
     normalized.pop();
   }
@@ -155,7 +138,6 @@ async function appendExchange(context, { userText, modelText, source = 'ask' }) 
     { role: 'model', text: cleanModel, source, ts: now },
   ];
 
-  // Keep only the last MEMORY_MAX_MESSAGES entries (always an even slice starting on 'user')
   const maxEntries = Math.max(2, MEMORY_MAX_MESSAGES);
   let trimmed = updatedMessages.slice(-maxEntries);
   while (trimmed.length > 0 && trimmed[0].role !== 'user') {
@@ -196,11 +178,27 @@ function getMemoryStats(context) {
     enabled: MEMORY_MAX_MESSAGES > 0,
     scope: MEMORY_SCOPE,
     maxMessages: MEMORY_MAX_MESSAGES,
-    ttlHours: MEMORY_TTL_MS > 0 ? MEMORY_TTL_MS / (60 * 60 * 1000) : 0,
+    ttlHours: MEMORY_TTL_HOURS,
     messageCount: activeCount,
     turnCount: Math.floor(activeCount / 2),
     updatedAt: !expired && session?.updatedAt ? session.updatedAt : null,
   };
+}
+
+function formatMemoryStatusText(stats) {
+  if (!stats.enabled) {
+    return '🧠 La memoria conversacional está desactivada (`MEMORY_MAX_MESSAGES=0`).';
+  }
+  const scopeLabel = stats.scope === 'channel' ? 'por canal' : 'por usuario';
+  const maxTurns = Math.floor(stats.maxMessages / 2);
+  const ttlText = stats.ttlHours > 0 ? `${stats.ttlHours} h de inactividad` : 'sin caducidad';
+  return [
+    '🧠 **Estado de la memoria conversacional**',
+    `• **Alcance:** ${scopeLabel} (compartida entre \`/ask\`, \`/voz\` y \`/escuchar\`)`,
+    `• **Recordando:** \`${stats.turnCount}\` turno(s) (\`${stats.messageCount}/${stats.maxMessages}\` mensajes)`,
+    `• **Capacidad máxima:** ${maxTurns} intercambios • **Caducidad:** ${ttlText}`,
+    '• Usa `/olvidar` (o `!olvidar`) para reiniciar tu historial.',
+  ].join('\n');
 }
 
 module.exports = {
@@ -212,4 +210,5 @@ module.exports = {
   appendExchange,
   clearHistory,
   getMemoryStats,
+  formatMemoryStatusText,
 };
