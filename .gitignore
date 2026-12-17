@@ -13,3 +13,10 @@ bot.log
 
 # Respaldos locales del servidor
 server-backup.json
+
+# Archivos temporales / otros entornos
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
+Thumbs.db
