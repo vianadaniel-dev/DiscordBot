@@ -2,6 +2,7 @@ const { EmbedBuilder, MessageFlags } = require('discord.js');
 const config = require('../../config/env');
 const { updateBotBio } = require('../../services/botProfile');
 const { extractSnowflake } = require('../../utils/discord');
+const { formatSafeError } = require('../../utils/security');
 
 const ADMIN_COMMANDS = new Set([
   'admin',
@@ -63,6 +64,12 @@ async function handleAdminSlash(interaction, command) {
         interaction.options.getString('razon')?.trim() || `Timed out by ${interaction.user.tag}`;
       await interaction.deferReply();
       const member = await interaction.guild.members.fetch(user.id);
+      if (!member.moderatable) {
+        await interaction.editReply(
+          `⚠️ No tengo jerarquía o permisos suficientes para silenciar a **${member.user.tag}**.`
+        );
+        return;
+      }
       await member.timeout(Math.round(minutes * 60 * 1000), reason);
       await interaction.editReply(`Timed out **${member.user.tag}** for ${minutes} minute(s).`);
       return;
@@ -75,6 +82,12 @@ async function handleAdminSlash(interaction, command) {
         `Timeout removed by ${interaction.user.tag}`;
       await interaction.deferReply();
       const member = await interaction.guild.members.fetch(user.id);
+      if (!member.moderatable) {
+        await interaction.editReply(
+          `⚠️ No tengo jerarquía o permisos suficientes para quitar el silencio a **${member.user.tag}**.`
+        );
+        return;
+      }
       await member.timeout(null, reason);
       await interaction.editReply(`Removed timeout from **${member.user.tag}**.`);
       return;
@@ -128,7 +141,7 @@ async function handleAdminSlash(interaction, command) {
     }
   } catch (err) {
     console.error(`Error handling /${command}:`, err);
-    const errText = `Admin command failed: ${(err?.message || String(err)).slice(0, 1800)}`;
+    const errText = `Admin command failed: ${formatSafeError(err)}`;
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply(errText).catch(() => {});
     } else {
@@ -180,6 +193,12 @@ async function executeAdminPrefix(message, command, rawArgs) {
     }
     const reason = parts.slice(2).join(' ') || `Timed out by ${message.author.tag}`;
     const member = await message.guild.members.fetch(targetId);
+    if (!member.moderatable) {
+      await message.reply(
+        `⚠️ No tengo jerarquía o permisos suficientes para silenciar a **${member.user.tag}**.`
+      );
+      return;
+    }
     await member.timeout(Math.round(minutes * 60 * 1000), reason);
     await message.reply(`Timed out **${member.user.tag}** for ${minutes} minute(s).`);
     return;
@@ -193,6 +212,12 @@ async function executeAdminPrefix(message, command, rawArgs) {
     }
     const reason = parts.slice(1).join(' ') || `Timeout removed by ${message.author.tag}`;
     const member = await message.guild.members.fetch(targetId);
+    if (!member.moderatable) {
+      await message.reply(
+        `⚠️ No tengo jerarquía o permisos suficientes para quitar el silencio a **${member.user.tag}**.`
+      );
+      return;
+    }
     await member.timeout(null, reason);
     await message.reply(`Removed timeout from **${member.user.tag}**.`);
     return;
@@ -273,7 +298,7 @@ async function handleAdminPrefix(message, command, rawArgs) {
   } catch (err) {
     console.error(`Error handling !${command}:`, err);
     await message
-      .reply(`Admin command failed: ${err.message.slice(0, 1800)}`)
+      .reply(`Admin command failed: ${formatSafeError(err)}`)
       .catch(() => {});
   }
 }

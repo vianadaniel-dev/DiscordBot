@@ -1,4 +1,6 @@
 const { MessageFlags } = require('discord.js');
+const { getVoiceConnection } = require('@discordjs/voice');
+const config = require('../../config/env');
 const {
   enqueueAndPlay,
   pauseMusic,
@@ -9,8 +11,24 @@ const {
 } = require('../../services/music');
 const { stopAllAudio } = require('../../services/voice');
 const { withTyping } = require('../../utils/discord');
+const { formatSafeError } = require('../../utils/security');
 
 const MUSIC_COMMANDS = new Set(['play', 'pause', 'resume', 'skip', 'stop', 'queue']);
+
+function canControlActiveVoice(guildId, member, userId) {
+  if (config.isAuthorizedAdmin(userId)) return { ok: true };
+  const conn = getVoiceConnection(guildId);
+  const botChannelId = conn?.joinConfig?.channelId;
+  if (!botChannelId) return { ok: true };
+  const memberChannelId = member?.voice?.channelId;
+  if (memberChannelId !== botChannelId) {
+    return {
+      ok: false,
+      error: '⚠️ Debes estar en el mismo canal de voz que el bot para controlar el audio.',
+    };
+  }
+  return { ok: true };
+}
 
 async function handleMusicSlash(interaction, command) {
   try {
@@ -35,6 +53,18 @@ async function handleMusicSlash(interaction, command) {
         );
       }
       return;
+    }
+
+    if (command === 'pause' || command === 'resume' || command === 'skip' || command === 'stop') {
+      const access = canControlActiveVoice(
+        interaction.guildId,
+        interaction.member,
+        interaction.user.id
+      );
+      if (!access.ok) {
+        await interaction.reply({ content: access.error, flags: MessageFlags.Ephemeral });
+        return;
+      }
     }
 
     if (command === 'pause') {
@@ -63,7 +93,7 @@ async function handleMusicSlash(interaction, command) {
     }
   } catch (err) {
     console.error(`Error handling /${command}:`, err);
-    const errText = `❌ Error de música: ${(err?.message || String(err)).slice(0, 1800)}`;
+    const errText = `❌ Error de música: ${formatSafeError(err)}`;
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply(errText).catch(() => {});
     } else {
@@ -101,6 +131,14 @@ async function handleMusicPrefix(message, command, args) {
       return;
     }
 
+    if (command === 'pause' || command === 'resume' || command === 'skip' || command === 'stop') {
+      const access = canControlActiveVoice(message.guildId, message.member, message.author.id);
+      if (!access.ok) {
+        await message.reply(access.error);
+        return;
+      }
+    }
+
     if (command === 'pause') {
       await message.reply(pauseMusic(message.guildId));
       return;
@@ -128,7 +166,7 @@ async function handleMusicPrefix(message, command, args) {
   } catch (err) {
     console.error(`Error handling !${command}:`, err);
     await message
-      .reply(`❌ Error de música: ${(err?.message || String(err)).slice(0, 1800)}`)
+      .reply(`❌ Error de música: ${formatSafeError(err)}`)
       .catch(() => {});
   }
 }

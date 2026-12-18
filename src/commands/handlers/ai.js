@@ -15,7 +15,11 @@ const {
   getMemoryContextFromMessage,
   getMemoryContextFromInteraction,
 } = require('../../utils/discord');
+const { checkCooldown, formatCooldownMessage } = require('../../utils/rateLimit');
+const { formatSafeError } = require('../../utils/security');
 
+const AI_COOLDOWN_MS = 3_000;
+const MAX_ASK_LENGTH = 2000;
 const AI_SLASH_COMMANDS = new Set(['ask', 'olvidar', 'memoria', 'agy']);
 const AI_PREFIX_COMMANDS = new Set(['ask', 'olvidar', 'reset', 'memoria', 'agy']);
 
@@ -31,7 +35,16 @@ async function handleAiSlash(interaction, command) {
       return;
     }
 
-    const question = interaction.options.getString('pregunta', true).trim();
+    const remainingMs = checkCooldown(`ask:${interaction.user.id}`, AI_COOLDOWN_MS);
+    if (remainingMs > 0) {
+      await interaction.reply({
+        content: formatCooldownMessage(remainingMs),
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    const question = interaction.options.getString('pregunta', true).trim().slice(0, MAX_ASK_LENGTH);
     const memoryContext = getMemoryContextFromInteraction(interaction);
     await interaction.deferReply();
     try {
@@ -41,8 +54,7 @@ async function handleAiSlash(interaction, command) {
       await sendChunkedInteractionReply(interaction, answer);
     } catch (err) {
       console.error('Error handling /ask command:', err);
-      const errorMessage = (err?.message || String(err)).slice(0, 1800);
-      await interaction.editReply(`Error calling Gemini: ${errorMessage}`).catch(() => {});
+      await interaction.editReply(`Error calling Gemini: ${formatSafeError(err)}`).catch(() => {});
     }
     return;
   }
@@ -95,7 +107,7 @@ async function handleAiSlash(interaction, command) {
     } catch (err) {
       console.error('Error running /agy:', err);
       await interaction
-        .editReply(`Error running \`agy\`: ${(err?.message || String(err)).slice(0, 1800)}`)
+        .editReply(`Error running \`agy\`: ${formatSafeError(err)}`)
         .catch(() => {});
     }
   }
@@ -111,16 +123,21 @@ async function handleAiPrefix(message, command, args) {
       await message.reply('Usage: `!ask <question>`');
       return;
     }
+    const remainingMs = checkCooldown(`ask:${message.author.id}`, AI_COOLDOWN_MS);
+    if (remainingMs > 0) {
+      await message.reply(formatCooldownMessage(remainingMs));
+      return;
+    }
     try {
       const memoryContext = getMemoryContextFromMessage(message);
+      const question = args.slice(0, MAX_ASK_LENGTH);
       const answer = await withTyping(message.channel, () =>
-        askGeminiText(args, memoryContext, { botName })
+        askGeminiText(question, memoryContext, { botName })
       );
       await sendChunkedReply(message, answer || 'Gemini returned an empty response.');
     } catch (err) {
       console.error('Error handling !ask command:', err);
-      const errorMessage = (err?.message || String(err)).slice(0, 1800);
-      await message.reply(`Error calling Gemini: ${errorMessage}`).catch(() => {});
+      await message.reply(`Error calling Gemini: ${formatSafeError(err)}`).catch(() => {});
     }
     return;
   }
@@ -160,7 +177,7 @@ async function handleAiPrefix(message, command, args) {
     } catch (err) {
       console.error('Error running agy:', err);
       await message
-        .reply(`Error running \`agy\`: ${err.message.slice(0, 1800)}`)
+        .reply(`Error running \`agy\`: ${formatSafeError(err)}`)
         .catch(() => {});
     }
   }

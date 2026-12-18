@@ -1,7 +1,10 @@
-# Secretos y configuración local
+# Secretos y configuración local (solo .env.example se sube al repositorio)
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
 
 # Dependencias
 node_modules/
@@ -13,8 +16,10 @@ bot.log
 
 # Respaldos locales del servidor y memoria conversacional
 server-backup.json
+*backup*.json
 memory.json
-memory.json.tmp
+memory*.json
+*.tmp
 
 # Archivos temporales / otros entornos
 .Rhistory

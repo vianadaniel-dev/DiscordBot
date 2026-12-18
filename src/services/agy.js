@@ -1,10 +1,21 @@
 const { spawn } = require('node:child_process');
 const config = require('../config/env');
+const { redactSecrets } = require('../utils/security');
+
+const MAX_OUTPUT_BYTES = 100 * 1024;
+
+function buildSanitizedEnv() {
+  const env = { ...process.env };
+  // Avoid unnecessarily exposing the Discord bot token to the subprocess environment
+  delete env.DISCORD_TOKEN;
+  return env;
+}
 
 function runAgy(prompt) {
   return new Promise((resolve, reject) => {
     const child = spawn(config.agy.bin, ['-p', prompt], {
       cwd: config.ROOT_DIR,
+      env: buildSanitizedEnv(),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
@@ -18,11 +29,15 @@ function runAgy(prompt) {
     }, config.agy.timeoutMs);
 
     child.stdout.on('data', (chunk) => {
-      stdout += chunk.toString('utf8');
+      if (stdout.length < MAX_OUTPUT_BYTES) {
+        stdout += chunk.toString('utf8');
+      }
     });
 
     child.stderr.on('data', (chunk) => {
-      stderr += chunk.toString('utf8');
+      if (stderr.length < MAX_OUTPUT_BYTES) {
+        stderr += chunk.toString('utf8');
+      }
     });
 
     child.on('error', (err) => {
@@ -37,10 +52,12 @@ function runAgy(prompt) {
         return;
       }
       if (code !== 0) {
-        reject(new Error(`agy exited with code ${code}: ${stderr.trim() || 'no stderr'}`));
+        reject(
+          new Error(`agy exited with code ${code}: ${redactSecrets(stderr.trim()) || 'no stderr'}`)
+        );
         return;
       }
-      resolve(stdout.trim());
+      resolve(redactSecrets(stdout.trim()));
     });
   });
 }

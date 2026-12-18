@@ -315,7 +315,9 @@ El proyecto sigue una **arquitectura modular por capas** (`config`, `services`, 
 │   │   └── botProfile.js         # Actualización de la bio ("Sobre mí") del bot en Discord
 │   └── utils/
 │       ├── discord.js            # Fragmentación de mensajes, indicador "escribiendo..." y helpers de contexto
-│       └── latency.js            # Medición TCP (Cloudflare/Google) y embed de diagnóstico
+│       ├── latency.js            # Medición TCP (Cloudflare/Google) y embed de diagnóstico
+│       ├── rateLimit.js          # Cooldown por usuario para proteger cuotas de API y recursos
+│       └── security.js           # Redacción de secretos en errores y validación de URLs de YouTube (anti-SSRF)
 ├── scripts/                      # Scripts CLI independientes para administrar el servidor
 └── media/                        # Recursos multimedia del proyecto
 ```
@@ -336,6 +338,19 @@ Requieren `DISCORD_TOKEN` y `DISCORD_GUILD_ID` configurados en `.env`. Se ejecut
 
 ---
 
-## Seguridad
+## Seguridad y manejo de credenciales
 
-Nunca subas tu `.env` real, tu historial `memory.json` ni tus respaldos locales al repositorio. Este proyecto incluye `.gitignore` configurado para ignorar automáticamente `.env`, `node_modules/`, `bot.log`, `.bot.pid`, `memory.json` y `server-backup.json`.
+### Protección de secretos (`.env` y `.gitignore`)
+- **Solo `.env.example` se sube al repositorio:** `.gitignore` bloquea automáticamente `.env`, cualquier variante `.env.*` (con excepción explícita de `!.env.example`), llaves (`*.pem`, `*.key`, `credentials*.json`), logs (`*.log`, `bot.log`), `.bot.pid`, historial conversacional (`memory*.json`, `*.tmp`) y respaldos (`*backup*.json`).
+- **Buenas prácticas al desplegar:**
+  1. Copia la plantilla localmente (`cp .env.example .env`) y restringe sus permisos en Linux/macOS (`chmod 600 .env`).
+  2. Nunca compartas capturas ni pegues `DISCORD_TOKEN` o `GEMINI_API_KEY` en canales públicos. Si llegaran a exponerse, rótalos de inmediato en el [Discord Developer Portal](https://discord.com/developers/applications) y [Google AI Studio](https://aistudio.google.com/apikey).
+  3. Mantén `ALLOWED_USER_IDS` limitado estrictamente a administradores de confianza (controla moderación, `/setbio` y `/agy`).
+
+### Protecciones integradas en el código
+- **Anti-ping masivo (`allowedMentions: { parse: [] }`):** Configurado globalmente en el cliente de Discord y en las respuestas de IA para impedir que un usuario abuse de `@everyone`, `@here` o menciones de rol mediante *prompt injection*.
+- **Protección anti-SSRF e inyección en música:** `/play` valida que cualquier URL apunte únicamente a dominios oficiales de YouTube (`youtube.com`, `youtu.be`, `music.youtube.com`, `m.youtube.com`), usa `--` antes del argumento pasado a `yt-dlp` y limita longitud de búsqueda, salida de metadatos y cola máxima (50 canciones).
+- **Redacción automática de secretos:** Cualquier error devuelto en Discord pasa por `formatSafeError()` / `redactSecrets()`, evitando fugas accidentales de tokens o API keys; además `agy` se ejecuta sin heredar `DISCORD_TOKEN` en su entorno.
+- **Límites de frecuencia (rate limiting):** Cooldown por usuario en `/ask` (3 s), comandos de voz (4 s) y `/pin` (5 s) para evitar spam y proteger la cuota de Gemini/TTS.
+- **Control de canal de voz y jerarquía:** `/pause`, `/resume`, `/skip` y `/stop` exigen estar en el mismo canal de voz que el bot (salvo administradores), y `/timeout` / `/untimeout` validan `member.moderatable`.
+- **Almacenamiento seguro de memoria:** `memory.json` se escribe de forma atómica con permisos `0600` (solo lectura/escritura para el propietario del proceso), caducidad automática y tope máximo de sesiones.

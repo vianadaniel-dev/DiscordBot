@@ -9,6 +9,7 @@ const MEMORY_MAX_MESSAGES = config.memory.maxMessages;
 const MEMORY_TTL_HOURS = config.memory.ttlHours;
 const MEMORY_TTL_MS = config.memory.ttlMs;
 const MAX_STORED_TEXT_LENGTH = 4000;
+const MAX_SESSIONS = 500;
 
 let store = loadStoreFromDisk();
 let writeQueue = Promise.resolve();
@@ -28,9 +29,16 @@ function loadStoreFromDisk() {
     if (!parsed || typeof parsed !== 'object' || typeof parsed.sessions !== 'object') {
       return createEmptyStore();
     }
+    const sessions = parsed.sessions || {};
+    const now = Date.now();
+    for (const [key, session] of Object.entries(sessions)) {
+      if (isExpired(session, now)) {
+        delete sessions[key];
+      }
+    }
     return {
       version: 1,
-      sessions: parsed.sessions || {},
+      sessions,
     };
   } catch (err) {
     console.warn(`Warning: Could not load memory file (${MEMORY_FILE}):`, err.message);
@@ -44,13 +52,30 @@ function persistStore() {
     .then(async () => {
       await fsp.mkdir(path.dirname(MEMORY_FILE), { recursive: true });
       const tmpFile = `${MEMORY_FILE}.tmp`;
-      await fsp.writeFile(tmpFile, snapshot, 'utf8');
+      await fsp.writeFile(tmpFile, snapshot, { encoding: 'utf8', mode: 0o600 });
       await fsp.rename(tmpFile, MEMORY_FILE);
     })
     .catch((err) => {
       console.error(`Error saving memory file (${MEMORY_FILE}):`, err);
     });
   return writeQueue;
+}
+
+function pruneSessions(now = Date.now()) {
+  const entries = Object.entries(store.sessions);
+  for (const [k, session] of entries) {
+    if (isExpired(session, now)) {
+      delete store.sessions[k];
+    }
+  }
+  const remaining = Object.entries(store.sessions);
+  if (remaining.length > MAX_SESSIONS) {
+    remaining.sort((a, b) => (a[1]?.updatedAt || 0) - (b[1]?.updatedAt || 0));
+    const excess = remaining.length - MAX_SESSIONS;
+    for (let i = 0; i < excess; i += 1) {
+      delete store.sessions[remaining[i][0]];
+    }
+  }
 }
 
 function getSessionKey({ guildId, channelId, userId }) {
@@ -149,6 +174,7 @@ async function appendExchange(context, { userText, modelText, source = 'ask' }) 
     messages: trimmed,
   };
 
+  pruneSessions(now);
   await persistStore();
 }
 

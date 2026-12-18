@@ -24,19 +24,21 @@ function splitMessage(text, maxLength = DISCORD_MAX_LENGTH) {
   return chunks.length > 0 ? chunks : [text.slice(0, maxLength)];
 }
 
+const SAFE_ALLOWED_MENTIONS = { parse: [] };
+
 async function sendChunkedReply(message, text) {
   const chunks = splitMessage(text);
-  await message.reply(chunks[0]);
+  await message.reply({ content: chunks[0], allowedMentions: SAFE_ALLOWED_MENTIONS });
   for (let i = 1; i < chunks.length; i += 1) {
-    await message.channel.send(chunks[i]);
+    await message.channel.send({ content: chunks[i], allowedMentions: SAFE_ALLOWED_MENTIONS });
   }
 }
 
 async function sendChunkedInteractionReply(interaction, text) {
   const chunks = splitMessage(text);
-  await interaction.editReply(chunks[0]);
+  await interaction.editReply({ content: chunks[0], allowedMentions: SAFE_ALLOWED_MENTIONS });
   for (let i = 1; i < chunks.length; i += 1) {
-    await interaction.followUp(chunks[i]);
+    await interaction.followUp({ content: chunks[i], allowedMentions: SAFE_ALLOWED_MENTIONS });
   }
 }
 

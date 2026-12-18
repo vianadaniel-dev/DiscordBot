@@ -7,11 +7,23 @@ const {
   getMemoryContextFromMessage,
   getMemoryContextFromInteraction,
 } = require('../../utils/discord');
+const { checkCooldown, formatCooldownMessage } = require('../../utils/rateLimit');
+const { formatSafeError } = require('../../utils/security');
 
+const VOICE_COOLDOWN_MS = 4_000;
+const MAX_VOICE_QUESTION_LENGTH = 1000;
 const VOICE_COMMANDS = new Set(['hablar', 'voz', 'escuchar']);
 
 async function handleVoiceSlash(interaction, command) {
   const botName = interaction.client.user?.username || 'el bot';
+  const remainingMs = checkCooldown(`voice:${interaction.user.id}`, VOICE_COOLDOWN_MS);
+  if (remainingMs > 0) {
+    await interaction.reply({
+      content: formatCooldownMessage(remainingMs),
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
 
   try {
     if (command === 'hablar') {
@@ -173,7 +185,7 @@ async function handleVoiceSlash(interaction, command) {
     }
   } catch (err) {
     console.error(`Error handling /${command}:`, err);
-    const errText = `❌ Error de voz: ${(err?.message || String(err)).slice(0, 1800)}`;
+    const errText = `❌ Error de voz: ${formatSafeError(err)}`;
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply(errText).catch(() => {});
     } else {
@@ -184,6 +196,11 @@ async function handleVoiceSlash(interaction, command) {
 
 async function handleVoicePrefix(message, command, args) {
   const botName = message.client.user?.username || 'el bot';
+  const remainingMs = checkCooldown(`voice:${message.author.id}`, VOICE_COOLDOWN_MS);
+  if (remainingMs > 0) {
+    await message.reply(formatCooldownMessage(remainingMs));
+    return;
+  }
 
   try {
     if (command === 'hablar') {
@@ -216,8 +233,9 @@ async function handleVoicePrefix(message, command, args) {
         return;
       }
       const memoryContext = getMemoryContextFromMessage(message);
+      const question = args.slice(0, MAX_VOICE_QUESTION_LENGTH);
       const answer = await withTyping(message.channel, () =>
-        askGeminiForVoice(args, memoryContext, { botName })
+        askGeminiForVoice(question, memoryContext, { botName })
       );
       if (!answer) {
         await message.reply('⚠️ Gemini devolvió una respuesta vacía.');
@@ -308,7 +326,7 @@ async function handleVoicePrefix(message, command, args) {
   } catch (err) {
     console.error(`Error handling !${command}:`, err);
     await message
-      .reply(`❌ Error de voz: ${(err?.message || String(err)).slice(0, 1800)}`)
+      .reply(`❌ Error de voz: ${formatSafeError(err)}`)
       .catch(() => {});
   }
 }

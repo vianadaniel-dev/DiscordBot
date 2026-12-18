@@ -20,6 +20,8 @@ function startBot() {
       GatewayIntentBits.MessageContent,
       GatewayIntentBits.GuildVoiceStates,
     ],
+    // Prevent prompt injection or untrusted text from triggering @everyone/@here/role pings
+    allowedMentions: { parse: [] },
   });
 
   registerEvents(client);

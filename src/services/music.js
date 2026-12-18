@@ -12,10 +12,15 @@ const {
 } = require('@discordjs/voice');
 const ffmpegPath = require('ffmpeg-static');
 const config = require('../config/env');
+const { isAllowedYouTubeUrl } = require('../utils/security');
 
 const YTDLP_BIN = config.audio.ytdlpBin;
 const IDLE_DISCONNECT_MS = config.audio.idleDisconnectMs;
 const RESOLVE_TIMEOUT_MS = 25_000;
+const MAX_QUERY_LENGTH = 300;
+const MAX_QUEUE_LENGTH = 50;
+const MAX_YTDLP_STDOUT_BYTES = 2 * 1024 * 1024;
+const MAX_YTDLP_STDERR_BYTES = 64 * 1024;
 
 const guildQueues = new Map();
 
@@ -78,8 +83,19 @@ function destroyQueue(guildId) {
 
 function resolveTrack(query, requestedBy) {
   return new Promise((resolve, reject) => {
-    const isUrl = /^https?:\/\//i.test(query.trim());
-    const target = isUrl ? query.trim() : `ytsearch1:${query.trim()}`;
+    const cleanQuery = String(query || '').trim().slice(0, MAX_QUERY_LENGTH);
+    if (!cleanQuery) {
+      reject(new Error('Debes indicar el nombre de una canción o un enlace de YouTube.'));
+      return;
+    }
+
+    const looksLikeUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(cleanQuery);
+    if (looksLikeUrl && !isAllowedYouTubeUrl(cleanQuery)) {
+      reject(new Error('Solo se permiten enlaces de YouTube (`youtube.com` o `youtu.be`).'));
+      return;
+    }
+
+    const target = looksLikeUrl ? cleanQuery : `ytsearch1:${cleanQuery}`;
 
     const child = spawn(
       YTDLP_BIN,
@@ -89,6 +105,7 @@ function resolveTrack(query, requestedBy) {
         '--no-playlist',
         '--dump-single-json',
         '--no-warnings',
+        '--',
         target,
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] }
@@ -97,6 +114,7 @@ function resolveTrack(query, requestedBy) {
     let stdout = '';
     let stderr = '';
     let timedOut = false;
+    let outputOverflow = false;
 
     const timer = setTimeout(() => {
       timedOut = true;
@@ -104,10 +122,17 @@ function resolveTrack(query, requestedBy) {
     }, RESOLVE_TIMEOUT_MS);
 
     child.stdout.on('data', (chunk) => {
-      stdout += chunk.toString('utf8');
+      if (stdout.length < MAX_YTDLP_STDOUT_BYTES) {
+        stdout += chunk.toString('utf8');
+      } else if (!outputOverflow) {
+        outputOverflow = true;
+        child.kill('SIGKILL');
+      }
     });
     child.stderr.on('data', (chunk) => {
-      stderr += chunk.toString('utf8');
+      if (stderr.length < MAX_YTDLP_STDERR_BYTES) {
+        stderr += chunk.toString('utf8');
+      }
     });
     child.on('error', (err) => {
       clearTimeout(timer);
@@ -117,6 +142,10 @@ function resolveTrack(query, requestedBy) {
       clearTimeout(timer);
       if (timedOut) {
         reject(new Error('Tiempo de espera agotado buscando la canción en YouTube.'));
+        return;
+      }
+      if (outputOverflow) {
+        reject(new Error('Respuesta de metadatos demasiado grande desde YouTube.'));
         return;
       }
       if (code !== 0 || !stdout.trim()) {
@@ -158,6 +187,7 @@ function createYouTubeResource(queue, track) {
       '-o',
       '-',
       '-q',
+      '--',
       track.url,
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] }
@@ -343,6 +373,11 @@ async function enqueueAndPlay({ guild, member, textChannel, query }) {
   const voiceChannel = member?.voice?.channel;
   if (!voiceChannel) {
     return { error: 'Debes estar conectado a un canal de voz primero (por ejemplo `General` o `reuniones`).' };
+  }
+
+  const existingQueue = guildQueues.get(guild.id);
+  if (existingQueue && existingQueue.tracks.length >= MAX_QUEUE_LENGTH) {
+    return { error: `La cola alcanzó el límite máximo de ${MAX_QUEUE_LENGTH} canciones.` };
   }
 
   const track = await resolveTrack(query, member.user.tag);
