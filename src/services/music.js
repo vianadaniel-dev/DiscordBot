@@ -1,3 +1,5 @@
+const fs = require('node:fs');
+const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { EmbedBuilder } = require('discord.js');
 const {
@@ -15,6 +17,7 @@ const config = require('../config/env');
 const { isAllowedYouTubeUrl } = require('../utils/security');
 
 const YTDLP_BIN = config.audio.ytdlpBin;
+const DEFAULT_COOKIES_FILE = path.join(config.ROOT_DIR, 'cookies.txt');
 const IDLE_DISCONNECT_MS = config.audio.idleDisconnectMs;
 const RESOLVE_TIMEOUT_MS = 25_000;
 const MAX_QUERY_LENGTH = 300;
@@ -23,6 +26,52 @@ const MAX_YTDLP_STDOUT_BYTES = 2 * 1024 * 1024;
 const MAX_YTDLP_STDERR_BYTES = 64 * 1024;
 
 const guildQueues = new Map();
+
+function buildYtdlpAuthArgs() {
+  if (config.audio.ytdlpCookiesFile) {
+    if (fs.existsSync(config.audio.ytdlpCookiesFile)) {
+      return { args: ['--cookies', config.audio.ytdlpCookiesFile], hasCookies: true };
+    }
+    console.warn(
+      `[music] YTDLP_COOKIES_FILE no existe: ${config.audio.ytdlpCookiesFile}`
+    );
+  }
+  if (config.audio.ytdlpCookiesFromBrowser) {
+    return {
+      args: ['--cookies-from-browser', config.audio.ytdlpCookiesFromBrowser],
+      hasCookies: true,
+    };
+  }
+  if (fs.existsSync(DEFAULT_COOKIES_FILE)) {
+    return { args: ['--cookies', DEFAULT_COOKIES_FILE], hasCookies: true };
+  }
+  return { args: [], hasCookies: false };
+}
+
+function buildYtdlpBaseArgs() {
+  const auth = buildYtdlpAuthArgs();
+  return {
+    args: ['--js-runtimes', 'node', '--no-playlist', ...auth.args],
+    hasCookies: auth.hasCookies,
+  };
+}
+
+function formatYtdlpFailure(stderr, code, hasCookies) {
+  const raw = stderr.trim();
+  if (/Sign in to confirm you['’]re not a bot/i.test(raw)) {
+    if (hasCookies) {
+      return (
+        'YouTube solicitó volver a verificar la sesión (las cookies configuradas pueden haber expirado). ' +
+        'Vuelve a exportar `cookies.txt` desde una sesión de YouTube y reinicia o vuelve a intentarlo.'
+      );
+    }
+    return (
+      'YouTube solicitó autenticación de cookies para reproducir este video. ' +
+      'Coloca un archivo `cookies.txt` (formato Netscape) en la raíz del bot o configura `YTDLP_COOKIES_FILE` / `YTDLP_COOKIES_FROM_BROWSER` en `.env`.'
+    );
+  }
+  return raw || `yt-dlp falló con código ${code}`;
+}
 
 function formatDuration(seconds, isLive) {
   if (isLive) return '🔴 LIVE';
@@ -96,13 +145,12 @@ function resolveTrack(query, requestedBy) {
     }
 
     const target = looksLikeUrl ? cleanQuery : `ytsearch1:${cleanQuery}`;
+    const { args: baseArgs, hasCookies } = buildYtdlpBaseArgs();
 
     const child = spawn(
       YTDLP_BIN,
       [
-        '--js-runtimes',
-        'node',
-        '--no-playlist',
+        ...baseArgs,
         '--dump-single-json',
         '--no-warnings',
         '--',
@@ -149,7 +197,10 @@ function resolveTrack(query, requestedBy) {
         return;
       }
       if (code !== 0 || !stdout.trim()) {
-        reject(new Error(stderr.trim() || `yt-dlp falló con código ${code}`));
+        if (stderr.trim()) {
+          console.error('[music yt-dlp]', stderr.trim());
+        }
+        reject(new Error(formatYtdlpFailure(stderr, code, hasCookies)));
         return;
       }
       try {
@@ -176,12 +227,12 @@ function resolveTrack(query, requestedBy) {
 function createYouTubeResource(queue, track) {
   killProcesses(queue);
 
+  const { args: baseArgs } = buildYtdlpBaseArgs();
+
   const ytdlp = spawn(
     YTDLP_BIN,
     [
-      '--js-runtimes',
-      'node',
-      '--no-playlist',
+      ...baseArgs,
       '-f',
       'bestaudio/best',
       '-o',

@@ -178,6 +178,9 @@ const SLASH_COMMANDS = [
   new SlashCommandBuilder()
     .setName('pin')
     .setDescription('Muestra la latencia del internet y del bot'),
+  new SlashCommandBuilder()
+    .setName('commands')
+    .setDescription('Muestra la lista completa de comandos disponibles del bot'),
 ].map((cmd) => cmd.toJSON());
 
 async function registerSlashCommands(readyClient) {

@@ -74,6 +74,8 @@ BOT_CHANNEL_IDS=bot-chat
 # MEMORY_FILE=memory.json
 # TTS_VOICE=es-CO-SalomeNeural
 # YTDLP_BIN=yt-dlp
+# YTDLP_COOKIES_FILE=cookies.txt
+# YTDLP_COOKIES_FROM_BROWSER=firefox
 # AGY_BIN=agy
 # AGY_TIMEOUT_MS=120000
 
@@ -99,6 +101,8 @@ BOT_CHANNEL_IDS=bot-chat
 | `MEMORY_FILE` | No | `memory.json` | Ruta del archivo JSON local donde se persiste el historial conversacional. |
 | `TTS_VOICE` | No | `es-CO-SalomeNeural` | Voz neural por defecto de Edge TTS para `/hablar`, `/voz` y `/escuchar`. |
 | `YTDLP_BIN` | No | `yt-dlp` | Ruta o nombre del ejecutable `yt-dlp` para música. |
+| `YTDLP_COOKIES_FILE` *(o `YTDLP_COOKIES`)* | No | `cookies.txt` *(si existe)* | Ruta a un archivo de cookies de YouTube en formato Netscape para autenticar `yt-dlp` si YouTube pide iniciar sesión (`Sign in to confirm you're not a bot`). Si existe `cookies.txt` en la raíz del proyecto se usa automáticamente. |
+| `YTDLP_COOKIES_FROM_BROWSER` | No | *(vacío)* | Nombre del navegador local del que `yt-dlp` leerá cookies (`chrome`, `firefox`, `brave`, `chromium`, etc.) si el bot corre en un equipo con navegador. |
 | `AGY_BIN` | No | `agy` | Ruta o nombre del ejecutable `agy` para `/agy`. |
 | `AGY_TIMEOUT_MS` | No | `120000` | Tiempo máximo de espera en milisegundos para `/agy`. |
 | `MODERATOR_USER_IDS` / `VIP_USER_IDS` | No | *(vacío)* | IDs de usuario separados por coma para asignar automáticamente roles al ejecutar `setup-channels.js`. |
@@ -205,9 +209,10 @@ El bot soporta **Slash Commands (`/`)** y **comandos con prefijo (`!`)**.
 | `/voz <pregunta> [voz]` | `!voz <pregunta>` | Consulta a Gemini y reproduce la respuesta hablando en tu canal de voz. |
 | `/escuchar [segundos] [voz]` | `!escuchar [segundos]` | Escucha tu micrófono un turno (se detiene al hacer silencio), lo envía a Gemini y responde hablando. |
 
-### Red y estado
+### Utilidades, red y estado
 | Slash | Prefijo | Descripción |
 | :--- | :--- | :--- |
+| `/commands` | `!commands` / `!comandos` / `!help` / `!ayuda` | Muestra en un embed la lista completa de todos los comandos disponibles del bot. |
 | `/pin` | `!pin` / `!ping` | Muestra latencia a Cloudflare, Google, Discord WebSocket y API. |
 
 ### Administración *(solo `ALLOWED_USER_IDS`)*
@@ -341,7 +346,7 @@ Requieren `DISCORD_TOKEN` y `DISCORD_GUILD_ID` configurados en `.env`. Se ejecut
 ## Seguridad y manejo de credenciales
 
 ### Protección de secretos (`.env` y `.gitignore`)
-- **Solo `.env.example` se sube al repositorio:** `.gitignore` bloquea automáticamente `.env`, cualquier variante `.env.*` (con excepción explícita de `!.env.example`), llaves (`*.pem`, `*.key`, `credentials*.json`), logs (`*.log`, `bot.log`), `.bot.pid`, historial conversacional (`memory*.json`, `*.tmp`) y respaldos (`*backup*.json`).
+- **Solo `.env.example` se sube al repositorio:** `.gitignore` bloquea automáticamente `.env`, cualquier variante `.env.*` (con excepción explícita de `!.env.example`), llaves (`*.pem`, `*.key`, `credentials*.json`), cookies (`cookies.txt`, `*cookies*.txt`), logs (`*.log`, `bot.log`), `.bot.pid`, historial conversacional (`memory*.json`, `*.tmp`) y respaldos (`*backup*.json`).
 - **Buenas prácticas al desplegar:**
   1. Copia la plantilla localmente (`cp .env.example .env`) y restringe sus permisos en Linux/macOS (`chmod 600 .env`).
   2. Nunca compartas capturas ni pegues `DISCORD_TOKEN` o `GEMINI_API_KEY` en canales públicos. Si llegaran a exponerse, rótalos de inmediato en el [Discord Developer Portal](https://discord.com/developers/applications) y [Google AI Studio](https://aistudio.google.com/apikey).

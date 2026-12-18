@@ -34,6 +34,9 @@ const botPersona = process.env.BOT_PERSONA?.trim() || '';
 const agyBin = (process.env.AGY_BIN || 'agy').trim();
 const agyTimeoutMs = Number(process.env.AGY_TIMEOUT_MS) || 120_000;
 const ytdlpBin = (process.env.YTDLP_BIN || 'yt-dlp').trim();
+const ytdlpCookiesFileRaw = (process.env.YTDLP_COOKIES_FILE || process.env.YTDLP_COOKIES || '').trim();
+const ytdlpCookiesFile = ytdlpCookiesFileRaw ? path.resolve(ROOT_DIR, ytdlpCookiesFileRaw) : '';
+const ytdlpCookiesFromBrowser = (process.env.YTDLP_COOKIES_FROM_BROWSER || '').trim();
 const defaultTtsVoice = (process.env.TTS_VOICE || 'es-CO-SalomeNeural').trim();
 
 const memoryFile = path.resolve(
@@ -103,6 +106,8 @@ module.exports = {
   },
   audio: {
     ytdlpBin,
+    ytdlpCookiesFile,
+    ytdlpCookiesFromBrowser,
     defaultTtsVoice,
     idleDisconnectMs: 3 * 60 * 1000,
   },

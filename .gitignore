@@ -5,6 +5,8 @@
 *.pem
 *.key
 credentials*.json
+cookies.txt
+*cookies*.txt
 
 # Dependencias
 node_modules/
